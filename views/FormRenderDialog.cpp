@@ -4,6 +4,7 @@
 // Purpose : Modal dialog rendering a Pat form HTML — implementation.
 //
 
+#include "Theme.h"
 #include "FormRenderDialog.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -31,7 +32,7 @@ static const QString s_dialogStyle =
     "  border-radius: 6px; padding: 8px 22px; min-width: 80px; font-size: 12pt;"
     "}"
     "QMessageBox QPushButton:hover { background: #444444; }"
-    "QMessageBox QPushButton:default { background: #ffa500; color: #000000; font-weight: bold; }"
+    "QMessageBox QPushButton:default { background: " + patTheme::accent() + "; color: #000000; font-weight: bold; }"
     "QInputDialog { background: #1e1e1e; color: #e0e0e0; }"
     "QInputDialog QLabel { color: #e0e0e0; font-size: 13pt; }"
     "QInputDialog QLineEdit {"

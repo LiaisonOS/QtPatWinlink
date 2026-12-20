@@ -4,6 +4,7 @@
 // Purpose : Session console — shows live protocol exchange during Winlink connect
 //
 
+#include "Theme.h"
 #include "SessionConsole.h"
 #include "../TouchStyle.h"
 #include <QVBoxLayout>
@@ -31,7 +32,7 @@ SessionConsole::SessionConsole(PatClient *client, bool touchMode, QWidget *paren
         "QLabel         { color: #e0e0e0; font-size: %1pt; }"
         "QLabel#status  { font-size: %2pt; font-weight: bold; }"
         "QProgressBar   { background: #1a1a1a; border: 1px solid #333; border-radius: 4px; height: %3px; }"
-        "QProgressBar::chunk { background: #ffa500; border-radius: 3px; }"
+        "QProgressBar::chunk { background: " + patTheme::accent() + "; border-radius: 3px; }"
         "QPlainTextEdit { background: #0a0a0a; color: #00cc44; font-family: Monospace;"
         "                 font-size: %4pt; border: 1px solid #1a1a1a; border-radius: 4px; }"
         "QPushButton    { border: none; border-radius: 6px; padding: 6px 18px; font-size: 10pt; }"
@@ -76,7 +77,7 @@ SessionConsole::SessionConsole(PatClient *client, bool touchMode, QWidget *paren
 
     m_retryNoQsyBtn = new QPushButton("Skip QSY && Retry");
     m_retryNoQsyBtn->setStyleSheet(
-        "background: #ffa500; color: #000000; font-weight: bold;"
+        "background: " + patTheme::accent() + "; color: #000000; font-weight: bold;"
         "border: none; border-radius: 6px; padding: 6px 18px;");
     m_retryNoQsyBtn->setVisible(false);
 

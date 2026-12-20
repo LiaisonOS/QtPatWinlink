@@ -4,6 +4,7 @@
 // Purpose : Sent view — sent messages
 //
 
+#include "Theme.h"
 #include "SentView.h"
 #include "MessageDialog.h"
 #include "LongPressFilter.h"
@@ -33,7 +34,7 @@ SentView::SentView(PatClient *client, bool touchMode, QWidget *parent)
     m_table->setStyleSheet(QString(
         "QTableWidget { background: #121212; color: #e0e0e0; gridline-color: #2a2a2a; font-size: %1pt; }"
         "QTableWidget::item { color: #e0e0e0; background: #121212; padding: 0 14px; }"
-        "QTableWidget::item:selected { background: #ffa500; color: #000000; }"
+        "QTableWidget::item:selected { background: " + patTheme::accent() + "; color: #000000; }"
         "QHeaderView::section { background: #1e1e1e; color: #aaaaaa; border: none; padding: 6px 14px; font-size: %1pt; }"
     ).arg(fontSize));
 

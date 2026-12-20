@@ -34,7 +34,8 @@ SOURCES += \
     views/P2PListenDialog.cpp \
     views/PeerConnectDialog.cpp
 
-HEADERS += \
+HEADERS += Theme.h \
+ \
     MainWindow.h \
     PatClient.h \
     RmsPrefs.h \

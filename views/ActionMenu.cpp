@@ -4,6 +4,7 @@
 // Purpose : Action drop-down menu
 //
 
+#include "Theme.h"
 #include "ActionMenu.h"
 #include <QAction>
 
@@ -17,7 +18,7 @@ ActionMenu::ActionMenu(bool touchMode, QWidget *parent)
 
     setStyleSheet(QString(
         "QMenu { background: #1e1e1e; color: #e0e0e0; border: 1px solid #333333; font-size: %1pt; }"
-        "QMenu::item:selected { background: #ffa500; color: #000000; }"
+        "QMenu::item:selected { background: " + patTheme::accent() + "; color: #000000; }"
         "QMenu::item { padding: %2px %3px; min-height: %4px; }"
         "QMenu::separator { height: 1px; background: #333333; margin: 6px 12px; }"
     ).arg(fontSize).arg(padV).arg(padH).arg(itemMinH));

@@ -4,6 +4,7 @@
 // Purpose : P2P Listen mode config dialog — implementation.
 //
 
+#include "Theme.h"
 #include "P2PListenDialog.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -80,10 +81,10 @@ P2PListenDialog::P2PListenDialog(PatClient *client, bool touchMode,
         ? QString("font-size: 18px; font-weight: bold; min-height: 58px; padding: 0 26px;")
         : QString("padding: 6px 20px;");
     m_saveBtn->setStyleSheet(QString(
-        "QPushButton { background: #ffa500; color: #000000; font-weight: bold;"
+        "QPushButton { background: " + patTheme::accent() + "; color: #000000; font-weight: bold;"
         "              border: none; border-radius: %1px; %2 }"
         "QPushButton:disabled { background: #444444; color: #888888; }"
-        "QPushButton:hover:enabled { background: #ffb733; }"
+        "QPushButton:hover:enabled { background: " + patTheme::accent() + "; }"
     ).arg(btnRadius).arg(actionExtra));
     m_cancelBtn->setStyleSheet(QString(
         "QPushButton { background: #333333; color: white; border: none;"

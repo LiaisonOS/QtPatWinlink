@@ -4,6 +4,7 @@
 // Purpose : Connect view — RMS station list with band/modem filter
 //
 
+#include "Theme.h"
 #include "ConnectView.h"
 #include "../TouchStyle.h"
 #include "ManualRmsDialog.h"
@@ -66,7 +67,7 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
         "QMenu { background: #1e1e1e; color: #e0e0e0;"
         "  border: 1px solid #404040; padding: 4px; }"
         "QMenu::item { padding: 6px 18px; color: #e0e0e0; }"
-        "QMenu::item:selected { background: #ffa500; color: #000000; }"
+        "QMenu::item:selected { background: " + patTheme::accent() + "; color: #000000; }"
     );
 
     auto setBtnText = [](QPushButton *btn, const QString &label, const QString &value) {
@@ -114,7 +115,7 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
         "QPushButton { background: #1e1e1e; color: #e0e0e0; border: 1px solid #404040;"
         "  border-radius: %1px; %2 }"
         "QPushButton:hover { background: #2a2a2a; }"
-        "QPushButton:checked { background: #ffa500; color: #000000; font-weight: bold; border-color: #ffa500; }"
+        "QPushButton:checked { background: " + patTheme::accent() + "; color: #000000; font-weight: bold; border-color: " + patTheme::accent() + "; }"
     ).arg(touchMode ? 6 : 4)
      .arg(touchMode ? "font-size: 16px; min-height: 58px; padding: 0 24px;"
                     : QString("font-size: %1pt; padding: 5px 16px;").arg(fontSize)));
@@ -137,8 +138,8 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
 
     m_applyBtn = new QPushButton("Apply");
     m_applyBtn->setStyleSheet(QString(
-        "QPushButton { background: #ffa500; color: #000000; font-weight: bold; border: none; border-radius: %1px; %2 }"
-        "QPushButton:hover { background: #ffb733; }"
+        "QPushButton { background: " + patTheme::accent() + "; color: #000000; font-weight: bold; border: none; border-radius: %1px; %2 }"
+        "QPushButton:hover { background: " + patTheme::accent() + "; }"
     ).arg(btnRadius).arg(touchExtra));
     m_refreshBtn = new QPushButton("↻ Update");
     m_refreshBtn->setStyleSheet(QString(
@@ -172,7 +173,7 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
     m_table->setStyleSheet(QString(
         "QTableWidget { background: #121212; color: #e0e0e0; gridline-color: #2a2a2a; font-size: %1pt; }"
         "QTableWidget::item { color: #e0e0e0; background: #121212; padding: 0 14px; }"
-        "QTableWidget::item:selected { background: #ffa500; color: #000000; }"
+        "QTableWidget::item:selected { background: " + patTheme::accent() + "; color: #000000; }"
         "QHeaderView::section { background: #1e1e1e; color: #aaaaaa; border: none; padding: 6px 14px; font-size: %1pt; }"
     ).arg(fontSize));
     m_table->setSortingEnabled(true);
@@ -264,7 +265,7 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
         m_prefs.toggleFavorite(cs->text(), freq->text(), modem->text());
         bool isFav = m_prefs.isFavorite(cs->text(), freq->text(), modem->text());
         star->setText(isFav ? "★" : "☆");
-        star->setForeground(QColor(isFav ? "#ffa500" : "#666666"));
+        star->setForeground(QColor(isFav ? patTheme::accent() : "#666666"));
     });
 
     // Double-click any non-star cell = Connect to that station.
@@ -540,7 +541,7 @@ void ConnectView::onSearchChanged(const QString &text)
             callItem->setToolTip(notes.isEmpty()
                 ? tr("Manual entry — right-click to edit or delete.")
                 : tr("Manual entry — %1\n(right-click to edit or delete)").arg(notes));
-            callItem->setForeground(QColor("#ffa500"));   // subtle orange tint
+            callItem->setForeground(QColor(patTheme::accent()));   // subtle orange tint
         }
 
         m_table->setItem(row, 0, callItem);
@@ -563,7 +564,7 @@ void ConnectView::onSearchChanged(const QString &text)
         else          starText = isFav ? "★"  : "☆";
         auto *starItem = new QTableWidgetItem(starText);
         starItem->setTextAlignment(Qt::AlignCenter);
-        starItem->setForeground(QColor(isFav ? "#ffa500" : (isManual ? "#ffa500" : "#666666")));
+        starItem->setForeground(QColor(isFav ? patTheme::accent() : (isManual ? patTheme::accent() : "#666666")));
         m_table->setItem(row, 5, starItem);
     }
 

@@ -4,6 +4,7 @@
 // Purpose : Message viewer dialog with action toolbar
 //
 
+#include "Theme.h"
 #include "MessageDialog.h"
 #include "LongPressFilter.h"
 #include "../TouchStyle.h"
@@ -88,8 +89,8 @@ MessageDialog::MessageDialog(const QJsonObject &message, const QString &box,
     auto *btnDelete   = new QPushButton("Delete");
     auto *btnClose    = new QPushButton("Close");
 
-    btnReply->setStyleSheet(btnStyle("#ffa500", "#ffb733", touchMode, "#000000", true));
-    btnReplyAll->setStyleSheet(btnStyle("#ffa500", "#ffb733", touchMode, "#000000", true));
+    btnReply->setStyleSheet(btnStyle(patTheme::accent(), patTheme::accent(), touchMode, "#000000", true));
+    btnReplyAll->setStyleSheet(btnStyle(patTheme::accent(), patTheme::accent(), touchMode, "#000000", true));
     btnForward->setStyleSheet(btnStyle("#333333", "#444444", touchMode));
     btnEditNew->setStyleSheet(btnStyle("#333333", "#444444", touchMode));
     if (btnCopy) btnCopy->setStyleSheet(btnStyle("#333333", "#444444", touchMode));

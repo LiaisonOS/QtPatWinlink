@@ -4,6 +4,7 @@
 // Purpose : Modal form picker — implementation.
 //
 
+#include "Theme.h"
 #include "FormPickerDialog.h"
 #include "../TouchStyle.h"
 #include <QVBoxLayout>
@@ -50,7 +51,7 @@ FormPickerDialog::FormPickerDialog(PatClient *client, bool touchMode, QWidget *p
         "QListWidget { background: #1e1e1e; color: #e0e0e0; border: 1px solid #333333;"
         "  border-radius: 6px; font-size: %1pt; }"
         "QListWidget::item { padding: %2px 14px; background: #1e1e1e; }"
-        "QListWidget::item:selected { background: #ffa500; color: #000000; }"
+        "QListWidget::item:selected { background: " + patTheme::accent() + "; color: #000000; }"
     ).arg(fontSize).arg(touchMode ? 12 : 6));
 
     m_emptyLabel = new QLabel("Pick a category to see available forms.");
@@ -67,8 +68,8 @@ FormPickerDialog::FormPickerDialog(PatClient *client, bool touchMode, QWidget *p
     int btnRadius = touchMode ? 6 : 4;
 
     m_openBtn->setStyleSheet(QString(
-        "QPushButton { background: #ffa500; color: #000000; border: none; border-radius: %1px; %2 }"
-        "QPushButton:hover { background: #ffb733; }"
+        "QPushButton { background: " + patTheme::accent() + "; color: #000000; border: none; border-radius: %1px; %2 }"
+        "QPushButton:hover { background: " + patTheme::accent() + "; }"
         "QPushButton:disabled { background: #5a3a00; color: #888888; }"
     ).arg(btnRadius).arg(actionExtra));
     m_cancelBtn->setStyleSheet(QString(

@@ -4,6 +4,7 @@
 // Purpose : Connect-to-Peer dialog — implementation.
 //
 
+#include "Theme.h"
 #include "PeerConnectDialog.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -82,9 +83,9 @@ PeerConnectDialog::PeerConnectDialog(const QString &activeModem, bool touchMode,
     auto *connectBtn = new QPushButton(tr("Connect"), this);
     auto *cancelBtn  = new QPushButton(tr("Cancel"), this);
     connectBtn->setStyleSheet(QString(
-        "QPushButton { background: #ffa500; color: #000000; font-weight: bold;"
+        "QPushButton { background: " + patTheme::accent() + "; color: #000000; font-weight: bold;"
         "              border: none; border-radius: %1px; %2 }"
-        "QPushButton:hover { background: #ffb733; }"
+        "QPushButton:hover { background: " + patTheme::accent() + "; }"
     ).arg(btnRadius).arg(actionExtra));
     cancelBtn->setStyleSheet(QString(
         "QPushButton { background: #333333; color: white; border: none;"

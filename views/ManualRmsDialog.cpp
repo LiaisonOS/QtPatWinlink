@@ -4,6 +4,7 @@
 // Purpose : Manual RMS entry dialog — implementation.
 //
 
+#include "Theme.h"
 #include "ManualRmsDialog.h"
 #include "../TouchStyle.h"
 #include <QVBoxLayout>
@@ -37,7 +38,7 @@ ManualRmsDialog::ManualRmsDialog(bool touchMode,
         "QSpinBox::up-button, QSpinBox::down-button { width: 20px; }"
         "QComboBox QAbstractItemView {"
         "  background: #1e1e1e; color: #e0e0e0;"
-        "  selection-background-color: #ffa500; selection-color: #000000; }"
+        "  selection-background-color: " + patTheme::accent() + "; selection-color: #000000; }"
     ).arg(fontSize));
 
     m_callsign = new QLineEdit(this);
@@ -109,9 +110,9 @@ ManualRmsDialog::ManualRmsDialog(bool touchMode,
     auto *saveBtn   = new QPushButton(editing ? tr("Update") : tr("Save"), this);
     auto *cancelBtn = new QPushButton(tr("Cancel"), this);
     saveBtn->setStyleSheet(QString(
-        "QPushButton { background: #ffa500; color: #000000; font-weight: bold;"
+        "QPushButton { background: " + patTheme::accent() + "; color: #000000; font-weight: bold;"
         "  border: none; border-radius: %1px; %2 }"
-        "QPushButton:hover { background: #ffb733; }"
+        "QPushButton:hover { background: " + patTheme::accent() + "; }"
     ).arg(btnRadius).arg(actionExtra));
     cancelBtn->setStyleSheet(QString(
         "QPushButton { background: #333333; color: white; border: none;"

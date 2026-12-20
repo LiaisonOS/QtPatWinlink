@@ -4,6 +4,7 @@
 // Purpose : Position Report dialog — implementation.
 //
 
+#include "Theme.h"
 #include "PositionReportDialog.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -87,9 +88,9 @@ PositionReportDialog::PositionReportDialog(PatClient *client, bool touchMode, QW
                     : QString("font-size: %1pt; padding: 6px 16px;").arg(fontSize));
 
     QString primaryBtn = QString(
-        "QPushButton { background: #ffa500; color: #000000; font-weight: bold; border: none;"
+        "QPushButton { background: " + patTheme::accent() + "; color: #000000; font-weight: bold; border: none;"
         "  border-radius: %1px; %2 }"
-        "QPushButton:hover { background: #ffb733; }"
+        "QPushButton:hover { background: " + patTheme::accent() + "; }"
     ).arg(btnRadius)
      .arg(touchMode ? "font-size: 18px; min-height: 58px; padding: 0 26px;"
                     : QString("font-size: %1pt; padding: 6px 18px;").arg(fontSize));

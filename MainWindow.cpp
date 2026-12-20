@@ -4,6 +4,7 @@
 // Purpose : QtPatWinlink main window — Desktop and Touch UI
 //
 
+#include "Theme.h"
 #include "MainWindow.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -210,7 +211,7 @@ void MainWindow::buildUI()
         "}"
         "QPushButton:hover { color: #ffffff; }"
         "QPushButton[active=true] {"
-        "  border-bottom: 3px solid #ffa500;"
+        "  border-bottom: 3px solid " + patTheme::accent() + ";"
         "  color: #ffffff;"
         "}"
     ).arg(fontSize);
@@ -378,7 +379,7 @@ void MainWindow::setStatusIdle(const QString &text, const QString &color)
 
 void MainWindow::setStatusActivity(const QString &text)
 {
-    m_statusLabel->setStyleSheet("color: #ffa500; font-size: 12pt; font-weight: bold; padding: 0 10px;");
+    m_statusLabel->setStyleSheet("color: " + patTheme::accent() + "; font-size: 12pt; font-weight: bold; padding: 0 10px;");
     m_statusLabel->setText(text);
 }
 

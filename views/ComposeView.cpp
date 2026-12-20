@@ -4,6 +4,7 @@
 // Purpose : Compose view — write and queue a new message
 //
 
+#include "Theme.h"
 #include "ComposeView.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -54,10 +55,10 @@ ComposeView::ComposeView(PatClient *client, bool touchMode,
 
     QString btnStyle = QString(
         "QPushButton {"
-        "  background: #ffa500; color: #000000; border: none; font-weight: bold;"
+        "  background: " + patTheme::accent() + "; color: #000000; border: none; font-weight: bold;"
         "  border-radius: %1px; padding: %2px %3px; %4 %5"
         "}"
-        "QPushButton:hover { background: #ffb733; }"
+        "QPushButton:hover { background: " + patTheme::accent() + "; }"
         "QPushButton#cancel { background: #333333; color: #ffffff; font-weight: normal; }"
         "QPushButton#cancel:hover { background: #444444; }"
     ).arg(btnRad).arg(btnPadV).arg(btnPadH).arg(btnFontRule, btnMinH);

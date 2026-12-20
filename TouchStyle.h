@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "Theme.h"
 #include <QString>
 
 namespace touchStyle {
@@ -26,8 +27,8 @@ inline const QString border        = "#404040";
 inline const QString borderField   = "#333333";
 inline const QString textPrimary   = "#e0e0e0";
 inline const QString textMuted     = "#888888";
-inline const QString accentGreen   = "#4ade80";
-inline const QString accentGreenBg = "#1a3a1a";
+inline const QString accentGreen   = patTheme::accent();
+inline const QString accentGreenBg = patTheme::bg();
 
 // ── Button stylesheets ──────────────────────────────────────────────────────
 // Neutral / secondary button — toolbar, Cancel, mode switches
@@ -38,17 +39,17 @@ inline const QString neutralButton =
     "  font-size: 15px; padding: 0 14px; min-height: 48px;"
     "}"
     "QPushButton:pressed { background: #444444; }"
-    "QPushButton:checked { background: #1a3a1a; color: #4ade80; border-color: #4ade80; }"
+    "QPushButton:checked { background: " + patTheme::bg() + "; color: " + patTheme::accent() + "; border-color: " + patTheme::accent() + "; }"
     "QPushButton:disabled { background: #1a1a1a; color: #555555; border-color: #2a2a2a; }";
 
 // Primary action — Send to Outbox, Connect
 inline const QString primaryButton =
     "QPushButton {"
-    "  background: #ffa500; color: #000000;"
+    "  background: " + patTheme::accent() + "; color: #000000;"
     "  border: none; border-radius: 6px;"
     "  font-size: 15px; font-weight: bold; padding: 0 18px; min-height: 48px;"
     "}"
-    "QPushButton:pressed { background: #cc7a00; }"
+    "QPushButton:pressed { background: " + patTheme::mid() + "; }"
     "QPushButton:disabled { background: #5a3a00; color: #888888; }";
 
 // Destructive action — Disconnect, Delete
@@ -71,7 +72,7 @@ inline const QString menuStyle =
     "  padding: 14px 28px; font-size: 15px;"
     "  border-radius: 4px;"
     "}"
-    "QMenu::item:selected { background: #ffa500; color: #000000; }"
+    "QMenu::item:selected { background: " + patTheme::accent() + "; color: #000000; }"
     "QMenu::item:disabled { color: #666666; }"
     "QMenu::separator { height: 1px; background: #404040; margin: 6px 8px; }";
 
