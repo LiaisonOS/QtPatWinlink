@@ -36,6 +36,7 @@ public:
     // Connect
     void fetchRmsList(const QString &band = {}, const QString &mode = {}, bool forceDownload = false);
     void connect(const QString &connectUrl);
+    void qsy(const QString &transport, const QString &freqKhz); // tune rig only (POST /api/qsy), no connect
     void disconnect();
     void fetchStatus();
 
@@ -72,6 +73,10 @@ signals:
     // error string (Pat returns HTTP 500 even on clean termination). This is
     // the authoritative end-of-session signal for headless missions.
     void connectFinished(const QString &error);
+    // Result of qsy(): httpStatus is Pat's answer (200 tuned, 503 no rig
+    // control for that transport, 500 rig control failed, 0 Pat unreachable).
+    void qsyFinished(const QString &transport, const QString &freqKhz,
+                     int httpStatus, const QString &detail);
     void positionReady(const QJsonObject &pos);
     void formTemplatesUpdated();
     void formCatalogReady(const QJsonObject &catalog);

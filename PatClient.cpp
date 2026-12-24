@@ -188,6 +188,26 @@ void PatClient::connect(const QString &connectUrl)
     });
 }
 
+void PatClient::qsy(const QString &transport, const QString &freqKhz)
+{
+    // POST /api/qsy {"transport":"<modem>","freq":<kHz>} — tunes the rig via
+    // Pat's rigcontrol WITHOUT connecting. freq is a bare JSON number in kHz
+    // (same unit as the connect-URL ?freq= value). Fire-and-forget: if the
+    // transport has no rigcontrol Pat returns 503 and the rig just doesn't move.
+    const QByteArray body = QString("{\"transport\":\"%1\",\"freq\":%2}")
+                                .arg(transport, freqKhz).toUtf8();
+    QNetworkReply *reply = post("/api/qsy", body);
+    QObject::connect(reply, &QNetworkReply::finished, this,
+        [this, reply, transport, freqKhz]() {
+        reply->deleteLater();
+        const int status =
+            reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString detail = (reply->error() != QNetworkReply::NoError)
+                                   ? reply->errorString() : QString();
+        emit qsyFinished(transport, freqKhz, status, detail);
+    });
+}
+
 void PatClient::disconnect()
 {
     auto *reply = post("/api/disconnect");

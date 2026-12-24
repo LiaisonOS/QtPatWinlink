@@ -268,6 +268,48 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
         star->setForeground(QColor(isFav ? patTheme::accent() : "#666666"));
     });
 
+    // QSY on select: single-click a station row (any non-star cell) tunes the
+    // rig to that station's dial frequency via Pat's /api/qsy — WITHOUT
+    // connecting, so the operator sees the rig move before committing to an
+    // RMS. The connect URL already carries ?freq=<kHz> and its scheme is the
+    // transport (e.g. varafm:///CALL?freq=14074).
+    QObject::connect(m_table, &QTableWidget::cellClicked, this, [this](int row, int col) {
+        if (col == 5) return;                         // star col has its own handler
+        auto *cs = m_table->item(row, 0);
+        if (!cs) return;
+        const QString url = cs->data(Qt::UserRole).toString();
+        const int s = url.indexOf("://");
+        const int f = url.indexOf("freq=");
+        if (s <= 0 || f < 0) return;                  // no transport/freq -> nothing to QSY
+        const QString transport = url.left(s);
+        QString freq = url.mid(f + 5);
+        const int amp = freq.indexOf('&');
+        if (amp >= 0) freq = freq.left(amp);
+        freq = freq.trimmed();
+        if (transport.isEmpty() || freq.isEmpty() || freq == "0") return;
+        m_statusLabel->setText(QString("QSY %1 MHz (%2) ...")
+                               .arg(freq.toDouble() / 1000.0, 0, 'f', 3).arg(transport));
+        m_client->qsy(transport, freq);
+    });
+
+    // Show Pat's answer to the QSY so a failure is never silent.
+    QObject::connect(m_client, &PatClient::qsyFinished, this,
+        [this](const QString &transport, const QString &freqKhz, int status, const QString &detail) {
+        const QString mhz = QString::number(freqKhz.toDouble() / 1000.0, 'f', 3);
+        QString msg;
+        if (status == 200)
+            msg = QString("QSY %1 MHz OK (%2)").arg(mhz, transport);
+        else if (status == 503)
+            msg = QString("QSY failed: no rig control configured for %1 (503)").arg(transport);
+        else if (status == 500)
+            msg = QString("QSY failed: rig control error on %1, see Pat log (500)").arg(transport);
+        else if (status == 0)
+            msg = QString("QSY failed: Pat not reachable (%1)").arg(detail);
+        else
+            msg = QString("QSY failed: HTTP %1 %2").arg(status).arg(detail);
+        m_statusLabel->setText(msg);
+    });
+
     // Double-click any non-star cell = Connect to that station.
     QObject::connect(m_table, &QTableWidget::cellDoubleClicked, this,
         [this](int row, int col) {
