@@ -104,6 +104,16 @@ FormPickerDialog::FormPickerDialog(PatClient *client, bool touchMode, QWidget *p
     QObject::connect(m_client, &PatClient::formCatalogReady,
                      this, &FormPickerDialog::onCatalogReady);
 
+    // The list of forms could not be read: said, with the reason. (The picker
+    // stayed on "Loading..." for good.)
+    QObject::connect(m_client, &PatClient::formCatalogFailed, this, [this](const QString &why) {
+        m_categoryBtn->setText("Forms not available    ▾");
+        m_categoryBtn->setEnabled(false);
+        m_emptyLabel->setText("The list of forms could not be read from Pat:\n" + why +
+                              "\n\nClose this window and try again.");
+        m_emptyLabel->setStyleSheet("color: #ff6b6b; padding: 20px;");
+        m_emptyLabel->show();
+    });
     m_client->fetchFormCatalog();
 
     if (touchMode) {

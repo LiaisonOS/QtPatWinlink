@@ -49,7 +49,7 @@ private:
 
     QLineEdit               *m_callsign;
     QDoubleSpinBox          *m_freqMhz;
-    QSpinBox                *m_bwHz;
+    QComboBox               *m_bwHz;     // only the bandwidths the chosen modem accepts
     QComboBox               *m_modem;
     QLineEdit               *m_notes;
     QCheckBox               *m_skipQsy;

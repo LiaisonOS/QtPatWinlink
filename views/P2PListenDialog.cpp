@@ -107,10 +107,14 @@ P2PListenDialog::P2PListenDialog(PatClient *client, bool touchMode,
     QObject::connect(m_client, &PatClient::configReady,    this, &P2PListenDialog::onConfigReady);
     QObject::connect(m_client, &PatClient::error,          this, &P2PListenDialog::onPatError);
     QObject::connect(m_client, &PatClient::configReloaded, this, [this]() {
+        // What was ASKED is what is said (and shown): the box itself was reset
+        // by the config read during the save, so the message said the opposite.
+        m_toggle->setChecked(m_wantOn);
+        m_saving = false;
         m_status->setText(tr("Saved and reloaded — PAT %1 %2.")
                               .arg(m_modemLabel)
-                              .arg(m_toggle->isChecked() ? tr("is now listening")
-                                                         : tr("is NOT listening")));
+                              .arg(m_wantOn ? tr("is now listening")
+                                            : tr("is NOT listening")));
         QTimer::singleShot(1200, this, &QDialog::accept);
     });
     QObject::connect(m_saveBtn,   &QPushButton::clicked, this, &P2PListenDialog::onSaveClicked);
@@ -121,6 +125,7 @@ P2PListenDialog::P2PListenDialog(PatClient *client, bool touchMode,
 
 void P2PListenDialog::onConfigReady(const QJsonObject &config)
 {
+    if (m_saving) return;        // the read made BY the save: not a new state to show
     const QJsonArray listen = config.value("listen").toArray();
     bool present = false;
     for (const auto &v : listen) {
@@ -140,11 +145,21 @@ void P2PListenDialog::onSaveClicked()
     // operator may have enabled a modem from a different QtPatWinlink
     // session (e.g. VARA FM alongside VARA HF). Fetch current, splice
     // just our modem in/out, PUT back.
+    if (m_modem.isEmpty()) {
+        // Started without a modem name (the Mail Viewer): there is nothing to
+        // listen ON. Saving an empty name made Pat listen on nothing.
+        m_status->setText(tr("P2P Listen cannot be set here: this window was opened without a modem. "
+                             "Open it from a Winlink mode."));
+        m_status->setStyleSheet("color: #ff8080; font-size: 10pt; font-weight: bold;");
+        return;
+    }
     m_saveBtn->setEnabled(false);
     m_cancelBtn->setEnabled(false);
     m_status->setText(tr("Saving to PAT and reloading…"));
 
     const bool wantOn = m_toggle->isChecked();
+    m_wantOn = wantOn;
+    m_saving = true;
     // Ask PatClient for the current config, then build a new listen array
     // and push it. PatClient's updateConfigListen currently REPLACES the
     // whole listen array — for this dialog we want add/remove semantics,
@@ -175,6 +190,7 @@ void P2PListenDialog::onPatError(const QString &msg)
     // an error, then auto-reconnects 2s later. Not related to the save.
     if (msg.startsWith("WebSocket", Qt::CaseInsensitive))
         return;
+    m_saving = false;
     m_status->setText(tr("PAT error: %1").arg(msg));
     m_status->setStyleSheet("color: #ff8080; font-size: 10pt; font-weight: bold;");
     m_saveBtn->setEnabled(true);

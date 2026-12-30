@@ -103,6 +103,13 @@ MainWindow::MainWindow(const QString &patUrl, bool touchMode,
             console->show();
         });
     }
+    QObject::connect(m_client, &PatClient::formTemplatesUpdateFailed, this, [this](const QString &why) {
+        setStatusIdle("●  Form templates NOT updated", "#ff6b6b");
+        QMessageBox::warning(this, "Form templates not updated",
+            "The form templates could not be updated (this needs Internet):\n\n" + why +
+            "\n\nThe templates already on this station are unchanged.");
+        setStatusIdle("●  Idle");
+    });
     QObject::connect(m_client, &PatClient::formTemplatesUpdated, this, [this]() {
         setStatusActivity("●  Form templates updated");
         QTimer::singleShot(3000, this, [this]() { setStatusIdle("●  Idle"); });
@@ -137,10 +144,17 @@ MainWindow::MainWindow(const QString &patUrl, bool touchMode,
                 auto *render = new FormRenderDialog(m_client, templatePath, m_touchMode, this);
                 render->setAttribute(Qt::WA_DeleteOnClose);
                 QObject::connect(render, &FormRenderDialog::formSubmitted, this,
-                    [this](const QString &) {
+                    [this, render](const QString &) {
+                        render->setProperty("submitted", true);
                         setStatusActivity("●  Form submitted — importing into composer...");
                         m_client->fetchFormData();
                     });
+                // A form that is closed WITHOUT being submitted leaves nothing
+                // behind: its key is removed, or every later Send is refused.
+                QObject::connect(render, &QDialog::finished, this, [this, render](int) {
+                    if (!render->property("submitted").toBool())
+                        m_client->clearFormInstanceCookie();
+                });
                 render->show();
             });
         picker->show();
@@ -403,6 +417,17 @@ void MainWindow::onWsEvent(const QJsonObject &event)
 
 void MainWindow::handoffToBrowser()
 {
+    if (m_mailViewer) {
+        // Mail Viewer: Pat was started BY this window and stops with it. The
+        // browser is opened and this window STAYS, so the page keeps working.
+        // (It closed half a second later and the browser showed "connection refused".)
+        if (!launchBrowser(m_client->baseUrl() + "/ui")) {
+            QMessageBox::critical(this, "Open in Browser", "Could not launch any browser.");
+            return;
+        }
+        setStatusActivity("●  Pat opened in the browser — keep this window open while you use it");
+        return;
+    }
     auto reply = QMessageBox::question(this,
         "Open in Browser",
         "Switch from QtPatWinlink to the Pat web UI in your browser?\n\n"
@@ -423,7 +448,8 @@ void MainWindow::handoffToBrowser()
     // Tell the supervisor not to cascade when we exit.
     if (!notifySupervisorIgnoreExit()) {
         QMessageBox::warning(this, "Open in Browser",
-            "Could not reach et-supervisor.\n\n"
+            "li-supervisor did not confirm the hand-off (not reachable, or it does "
+            "not run this window).\n\n"
             "Closing QtPatWinlink right now would also stop the Winlink mode. "
             "Aborting the browser hand-off — use the dashboard's Stop button "
             "if you want to end the mode.");
@@ -446,7 +472,7 @@ void MainWindow::handoffToBrowser()
 bool MainWindow::notifySupervisorIgnoreExit()
 {
     const QString sockPath =
-        QString("/run/user/%1/et-supervisor.sock").arg(getuid());
+        QString("/run/user/%1/li-supervisor.sock").arg(getuid());
 
     QLocalSocket sock;
     sock.connectToServer(sockPath);
@@ -461,9 +487,12 @@ bool MainWindow::notifySupervisorIgnoreExit()
     // Best-effort read of the response — we don't strictly need it but
     // waiting for ack ensures the supervisor has set the flag before we
     // start the browser launch / exit sequence.
-    sock.waitForReadyRead(2000);
+    // The answer is READ: "not found" means the supervisor will still stop the
+    // mode when this window closes, so the hand-off must not go on.
+    if (!sock.waitForReadyRead(2000)) { sock.disconnectFromServer(); return false; }
+    const QJsonObject ans = QJsonDocument::fromJson(sock.readAll().trimmed()).object();
     sock.disconnectFromServer();
-    return true;
+    return ans.value("status").toString() == QLatin1String("ok");
 }
 
 bool MainWindow::launchBrowser(const QString &url)

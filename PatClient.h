@@ -23,12 +23,21 @@ public:
 
     QString baseUrl() const { return m_baseUrl; }
     void    setFormInstanceCookie(const QString &key);
+    // The form key must not outlive its form: Pat checks it on EVERY message
+    // posted afterwards (unknown key -> the send is refused; known key -> that
+    // form's files are attached again).
+    void    clearFormInstanceCookie();
+    QString myCall() const { return m_myCall; }      // this station's callsign, once Pat's config was read
 
     // Mailbox
     void fetchMailbox(const QString &box);           // in / out / sent / archive
     void fetchMessage(const QString &box, const QString &mid);
     void deleteMessage(const QString &box, const QString &mid);
     void markRead(const QString &box, const QString &mid);
+    void archiveMessage(const QString &box, const QString &mid);                 // moves it to the Archive
+    void saveAttachment(const QString &box, const QString &mid,
+                        const QString &name, const QString &destPath);           // one attached file -> a file on disk
+    void sendPromptResponse(const QString &id, const QString &value);            // answer to a question Pat asked
     void postMessage(const QString &to, const QString &subject, const QString &body,
                      const QString &cc = {}, const QStringList &attachments = {},
                      bool p2pOnly = false);
@@ -63,6 +72,11 @@ signals:
     void mailboxReady(const QString &box, const QJsonArray &messages);
     void messageReady(const QString &box, const QString &mid, const QJsonObject &message);
     void messageDeleted(const QString &box, const QString &mid);
+    void messageArchived(const QString &box, const QString &mid);
+    void messageArchiveFailed(const QString &detail);
+    void attachmentSaved(const QString &name, const QString &destPath);
+    void attachmentFailed(const QString &name, const QString &detail);
+    void rmsListFailed(const QString &detail);       // the station list itself could not be fetched
     void messagePosted();
     void messagePostFailed(const QString &detail);
     void rmsListReady(const QJsonArray &stations);
@@ -91,6 +105,14 @@ signals:
     void configUpdated();
     void configReloaded();
     void error(const QString &message);
+    // One "failed" signal per request that a window waits on, with Pat's own words.
+    void positionFailed(const QString &detail);
+    void positionReportPosted();
+    void positionReportFailed(const QString &detail);
+    void formCatalogFailed(const QString &detail);
+    void formTemplatesUpdateFailed(const QString &detail);
+    void messageDeleteFailed(const QString &box, const QString &mid, const QString &detail);
+    void messageLoadFailed(const QString &box, const QString &mid, const QString &detail);
 
 private slots:
     void onWsConnected();
@@ -103,9 +125,14 @@ private:
     QNetworkReply *post(const QString &path, const QByteArray &body = {});
     QNetworkReply *del(const QString &path);
     void handleReply(QNetworkReply *reply, std::function<void(const QByteArray &)> handler);
+    // Same, and `failed` is told why (Pat's answer text when it gave one).
+    void handleReply(QNetworkReply *reply, std::function<void(const QByteArray &)> handler,
+                     std::function<void(const QString &)> failed);
 
     QNetworkAccessManager *m_nam;
     QWebSocket            *m_ws;
     QString                m_baseUrl;
     QString                m_wsUrl;
+    QString                m_formKey;                // the form key now in the cookie jar ("" = none)
+    QString                m_myCall;
 };

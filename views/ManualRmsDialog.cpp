@@ -4,6 +4,8 @@
 // Purpose : Manual RMS entry dialog — implementation.
 //
 
+#include <QMap>
+#include <QList>
 #include "Theme.h"
 #include "ManualRmsDialog.h"
 #include "../TouchStyle.h"
@@ -52,11 +54,10 @@ ManualRmsDialog::ManualRmsDialog(bool touchMode,
     m_freqMhz->setValue(initial.freq_hz > 0 ? initial.freq_hz / 1e6 : 14.10500);
     m_freqMhz->setSingleStep(0.001);
 
-    m_bwHz = new QSpinBox(this);
-    m_bwHz->setRange(500, 4000);
-    m_bwHz->setSuffix(" Hz");
-    m_bwHz->setSingleStep(100);
-    m_bwHz->setValue(initial.bw_hz > 0 ? initial.bw_hz : 2300);
+    // The bandwidth is a CHOICE among what the chosen modem accepts (filled
+    // below, each time the modem changes). A free number let the operator set
+    // a value the modem refuses, which was then left out without a word.
+    m_bwHz = new QComboBox(this);
 
     m_modem = new QComboBox(this);
     // Order matters: most-common HF workflow first. "Packet 1200"/"Packet 9600"
@@ -68,6 +69,30 @@ ManualRmsDialog::ManualRmsDialog(bool touchMode,
         int idx = m_modem->findText(initial.modem);
         if (idx >= 0) m_modem->setCurrentIndex(idx);
     }
+
+    auto fillBw = [this](int want) {
+        static const QMap<QString, QList<int>> accepted = {
+            {"varahf", {500, 2300, 2750}},
+            {"ardop",  {200, 500, 1000, 2000}},
+        };
+        static const QMap<QString, int> usual = { {"varahf", 2300}, {"ardop", 500} };
+        const QString modem = m_modem->currentText().toLower();
+        m_bwHz->clear();
+        const QList<int> list = accepted.value(modem);
+        if (list.isEmpty()) {
+            m_bwHz->addItem(tr("Set by the modem (nothing to choose)"), 0);
+            m_bwHz->setEnabled(false);
+            return;
+        }
+        m_bwHz->setEnabled(true);
+        for (int hz : list) m_bwHz->addItem(QString("%1 Hz").arg(hz), hz);
+        int idx = m_bwHz->findData(want);
+        if (idx < 0) idx = m_bwHz->findData(usual.value(modem));
+        m_bwHz->setCurrentIndex(idx < 0 ? 0 : idx);
+    };
+    fillBw(initial.bw_hz);
+    QObject::connect(m_modem, &QComboBox::currentTextChanged, this,
+                     [this, fillBw](const QString &) { fillBw(m_bwHz->currentData().toInt()); });
 
     m_skipQsy = new QCheckBox(tr("Skip QSY (I'll tune the radio manually)"), this);
     m_skipQsy->setChecked(initial.skip_qsy);
@@ -96,8 +121,8 @@ ManualRmsDialog::ManualRmsDialog(bool touchMode,
     form->addRow(QString(),           m_skipQsy);
     form->addRow(tr("Notes:"),        m_notes);
 
-    auto *hint = new QLabel(tr("Frequency is the DIAL freq. VARA HF default 2300 Hz; "
-                                "VARA FM 500 Hz; Packet uses the audio bandwidth. "
+    auto *hint = new QLabel(tr("Frequency is the DIAL freq. Bandwidth: VARA HF and ARDOP offer "
+                                "their own values; VARA FM, PACTOR and Packet set it themselves. "
                                 "Tick \"Skip QSY\" when the radio has no CAT or when you tune it yourself."), this);
     hint->setWordWrap(true);
     hint->setStyleSheet("color: #888; font-size: 9pt;");
@@ -157,7 +182,7 @@ void ManualRmsDialog::onAccept()
 
     m_result.callsign = cs;
     m_result.freq_hz  = m_freqMhz->value() * 1e6;
-    m_result.bw_hz    = m_bwHz->value();
+    m_result.bw_hz    = m_bwHz->currentData().toInt();
     m_result.modem    = m_modem->currentText();
     m_result.band     = bandForFreqHz(m_result.freq_hz);
     m_result.notes    = m_notes->text().trimmed();
@@ -207,9 +232,18 @@ QString ManualRmsDialog::buildConnectUrl(const RmsPrefs::ManualStation &s)
         return QString("%1:///%2").arg(scheme).arg(s.callsign);
     }
     const double freq_khz = s.freq_hz / 1000.0;
-    return QString("%1:///%2?freq=%3&bw=%4")
+    QString url = QString("%1:///%2?freq=%3")
         .arg(scheme)
         .arg(s.callsign)
-        .arg(QString::number(freq_khz, 'f', 2))
-        .arg(s.bw_hz);
+        .arg(QString::number(freq_khz, 'f', 2));
+    // A bandwidth is added only when the modem accepts that very value. Any
+    // other value made the connect fail at once, every time (ARDOP with the
+    // default 2300 Hz). VARA FM, packet and PACTOR take no bandwidth.
+    static const QMap<QString, QList<int>> accepted = {
+        {"varahf", {500, 2300, 2750}},
+        {"ardop",  {200, 500, 1000, 2000}},
+    };
+    if (accepted.value(scheme).contains(s.bw_hz))
+        url += QString("&bw=%1").arg(s.bw_hz);
+    return url;
 }

@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QJsonObject>
 #include <QTimer>
@@ -50,6 +51,8 @@ private slots:
     void onGrace();
 
 private:
+    QElapsedTimer m_bornAt;          // since start(): an early failure is repeated for the listener
+    int           m_failRepeats = 0;
     void failMission(const QString &reason);
     void completeMission();
 

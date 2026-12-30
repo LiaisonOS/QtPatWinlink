@@ -4,8 +4,11 @@
 // Purpose : Connect view — RMS station list with band/modem filter
 //
 
+#include <QPair>
+#include <QHash>
 #include "Theme.h"
 #include "ConnectView.h"
+#include "LongPressFilter.h"
 #include "../TouchStyle.h"
 #include "ManualRmsDialog.h"
 #include <QVBoxLayout>
@@ -211,7 +214,9 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
     layout->addLayout(btnRow);
 
     QObject::connect(m_client, &PatClient::rmsListReady, this, &ConnectView::onRmsListReady);
-    QObject::connect(m_client, &PatClient::error,        this, &ConnectView::onPatError);
+    // Only a failure of the station list itself means "offline". (Any Pat error used
+    // to - a connect that got no answer left Connect greyed out until Apply.)
+    QObject::connect(m_client, &PatClient::rmsListFailed, this, &ConnectView::onPatError);
     QObject::connect(m_connectBtn, &QPushButton::clicked, this, &ConnectView::onConnectClicked);
     QObject::connect(m_cancelBtn,  &QPushButton::clicked, this, &ConnectView::done);
     QObject::connect(m_applyBtn,   &QPushButton::clicked, this, &ConnectView::applyFilters);
@@ -226,17 +231,8 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
     m_table->setContextMenuPolicy(Qt::CustomContextMenu);
     QObject::connect(m_table, &QTableWidget::customContextMenuRequested, this,
         [this, filterMenuStyle](const QPoint &pos) {
-            int row = m_table->rowAt(pos.y());
-            if (row < 0) return;
-            auto *cs = m_table->item(row, 0);
-            if (!cs || !cs->data(Qt::UserRole + 2).toBool()) return;   // not manual
-            QMenu menu(this);
-            menu.setStyleSheet(filterMenuStyle);
-            QAction *edit = menu.addAction(tr("Edit"));
-            QAction *del  = menu.addAction(tr("Delete"));
-            QAction *sel  = menu.exec(m_table->viewport()->mapToGlobal(pos));
-            if (sel == edit) editManualStation(row);
-            else if (sel == del) deleteManualStation(row);
+            Q_UNUSED(filterMenuStyle);
+            openManualMenu(m_table->rowAt(pos.y()), m_table->viewport()->mapToGlobal(pos));
         });
 
     m_connectBtn->setEnabled(false);
@@ -275,6 +271,12 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
     // transport (e.g. varafm:///CALL?freq=14074).
     QObject::connect(m_table, &QTableWidget::cellClicked, this, [this](int row, int col) {
         if (col == 5) return;                         // star col has its own handler
+        // A session is dialing or passing traffic: a click in the list must
+        // NOT move the radio off the frequency in use.
+        if (m_sessionActive) {
+            m_statusLabel->setText(tr("A session is in progress - the radio is not re-tuned."));
+            return;
+        }
         auto *cs = m_table->item(row, 0);
         if (!cs) return;
         const QString url = cs->data(Qt::UserRole).toString();
@@ -314,6 +316,8 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
     QObject::connect(m_table, &QTableWidget::cellDoubleClicked, this,
         [this](int row, int col) {
             if (col == 5) return;   // star column has its own click handler
+            // never a second connect over a session in progress, and none while offline
+            if (m_sessionActive || m_offline) return;
             m_table->setCurrentCell(row, 0);
             onConnectClicked();
         });
@@ -321,6 +325,12 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
     if (touchMode) {
         m_table->setSelectionMode(QAbstractItemView::SingleSelection);
         QScroller::grabGesture(m_table->viewport(), QScroller::LeftMouseButtonGesture);
+        // No right mouse button on a touch screen: a long press on a manual
+        // station opens the same Edit / Delete menu.
+        auto *longPress = new LongPressFilter(m_table->viewport());
+        QObject::connect(longPress, &LongPressFilter::longPressed, this, [this](const QPoint &p) {
+            openManualMenu(m_table->rowAt(p.y()), m_table->viewport()->mapToGlobal(p));
+        });
     }
 
     // Populate immediately from the on-disk cache so the operator sees
@@ -351,9 +361,58 @@ void ConnectView::setDefaultFilters(const QString &band, const QString &modem)
     }
 }
 
+void ConnectView::openManualMenu(int row, const QPoint &globalPos)
+{
+    if (row < 0) return;
+    auto *cs = m_table->item(row, 0);
+    if (!cs || !cs->data(Qt::UserRole + 2).toBool()) return;   // not a manual station
+    QMenu menu(this);
+    menu.setStyleSheet(QStringLiteral(
+        "QMenu { background: #2d2d2d; color: #e0e0e0; border: 1px solid #888; }"
+        "QMenu::item { padding: 10px 26px; }"
+        "QMenu::item:selected { background: #ffa500; color: #1a1a1a; }"));
+    QAction *edit = menu.addAction(tr("Edit"));
+    QAction *del  = menu.addAction(tr("Delete"));
+    QAction *sel  = menu.exec(globalPos);
+    if (sel == edit) editManualStation(row);
+    else if (sel == del) deleteManualStation(row);
+}
+
 void ConnectView::refresh()
 {
     applyFilters();
+}
+
+// Does a station of the list belong to this band / modem? Same rules as Pat
+// uses when it filters the live list (the saved list is filtered HERE).
+static bool stationMatches(const QJsonObject &s, const QString &band, const QString &modemIn)
+{
+    if (!band.isEmpty()) {
+        static const QHash<QString, QPair<double, double>> bands = {
+            {"160m", {1.8e6, 2.0e6}},  {"80m", {3.5e6, 4.0e6}},   {"60m", {5.2e6, 5.5e6}},
+            {"40m", {7.0e6, 7.3e6}},   {"30m", {10.1e6, 10.2e6}}, {"20m", {14.0e6, 14.4e6}},
+            {"17m", {18.0e6, 18.2e6}}, {"15m", {21.0e6, 21.5e6}}, {"12m", {24.8e6, 25.0e6}},
+            {"10m", {28.0e6, 30.0e6}}, {"6m", {50.0e6, 54.0e6}},  {"2m", {144.0e6, 148.0e6}},
+            {"70cm", {420.0e6, 450.0e6}} };
+        auto hzOf = [&](const char *k) {
+            const QJsonValue v = s.value(QLatin1String(k)).toObject().value("hz");
+            return v.isString() ? v.toString().toDouble() : v.toDouble();
+        };
+        double hz = hzOf("freq");
+        if (hz <= 0) hz = hzOf("dial");
+        const auto it = bands.constFind(band);
+        if (it != bands.constEnd() && !(hz >= it->first && hz <= it->second)) return false;
+    }
+    if (!modemIn.isEmpty()) {
+        const QString modem = modemIn.toLower();
+        const QString modes = s.value("modes").toString();
+        if (modem == QLatin1String("varafm")) { if (!modes.startsWith("VARA FM")) return false; }
+        else if (modem == QLatin1String("varahf")) {
+            if (!modes.startsWith("VARA") || modes.startsWith("VARA FM")) return false;
+        }
+        else if (!modes.toLower().contains(modem)) return false;
+    }
+    return true;
 }
 
 void ConnectView::applyFilters()
@@ -377,7 +436,17 @@ void ConnectView::onRmsListReady(const QJsonArray &stations)
     // future cold start (no pat-http yet) still shows something useful.
     m_offline = false;
     m_connectBtn->setEnabled(m_table->currentRow() >= 0);
-    m_prefs.saveCachedRmsList(stations);
+    // The saved list must hold ALL bands and modems, not only the ones looked
+    // at last: a filtered answer replaces just its own part of the saved list.
+    if (m_band.isEmpty() && m_modem.isEmpty()) {
+        m_prefs.saveCachedRmsList(stations);
+    } else {
+        QJsonArray keep;
+        for (const auto &v : m_prefs.cachedRmsList())
+            if (!stationMatches(v.toObject(), m_band, m_modem)) keep.append(v);
+        for (const auto &v : stations) keep.append(v);
+        m_prefs.saveCachedRmsList(keep);
+    }
     reloadWithManualMerged();
     m_statusLabel->setText(QString("Live — %1 stations").arg(stations.size()));
 }
@@ -392,7 +461,18 @@ void ConnectView::onPatError(const QString &message)
     m_offline = true;
     m_refreshBtn->setEnabled(true);
     m_connectBtn->setEnabled(false);
-    m_statusLabel->setText("Using saved list");
+    // The saved list, filtered HERE by the Band and Modem buttons (they did
+    // nothing without Pat: the list stayed on the band and modem used last).
+    QJsonArray mine;
+    const QJsonArray saved = m_prefs.cachedRmsList();
+    for (const auto &v : saved)
+        if (stationMatches(v.toObject(), m_band, m_modem)) mine.append(v);
+    m_lastRmsFetch = mine;
+    reloadWithManualMerged();
+    const QString when = m_prefs.cachedRmsListTimestamp().toString("yyyy-MM-dd HH:mm");
+    m_statusLabel->setText(saved.isEmpty()
+        ? QString("Pat not reachable — no saved list yet")
+        : QString("Saved list of %1 — %2 of %3 stations").arg(when).arg(mine.size()).arg(saved.size()));
 }
 
 void ConnectView::reloadWithManualMerged()
@@ -492,13 +572,17 @@ void ConnectView::editManualStation(int row)
     // NumItem stores hz as private m_val, but we also encoded it in the
     // JSON we built — look it up by re-scanning m_prefs to find the match.
     // Loose match on callsign+modem — freq comes from the prefs entry.
-    for (const auto &m : m_prefs.manualStations()) {
+    // The row's OWN frequency decides which saved entry is meant: the same
+    // callsign and modem may be saved on several frequencies.
+    const double rowHz = cs->data(Qt::UserRole + 3).toDouble();
+    const QList<RmsPrefs::ManualStation> all = m_prefs.manualStations();   // a copy: the list changes below
+    for (const auto &m : all) {
         if (m.callsign.trimmed().toUpper() == callsign.trimmed().toUpper()
-            && m.modem == modem) {
+            && m.modem == modem && qAbs(m.freq_hz - rowHz) < 1.0) {
             ManualRmsDialog dlg(m_touchMode, m, this);
             if (dlg.exec() != QDialog::Accepted) return;
             // If key fields changed (freq/modem), remove old before add
-            const auto &n = dlg.result();
+            const RmsPrefs::ManualStation n = dlg.result();
             if (qAbs(n.freq_hz - m.freq_hz) >= 1.0 || n.modem != m.modem
                 || n.callsign.trimmed().toUpper() != m.callsign.trimmed().toUpper())
                 m_prefs.removeManual(m.callsign, m.freq_hz, m.modem);
@@ -515,18 +599,13 @@ void ConnectView::deleteManualStation(int row)
     if (!cs) return;
     QString callsign = cs->text();
     QString modem    = cs->data(Qt::UserRole + 1).toString();
+    const double rowHz = cs->data(Qt::UserRole + 3).toDouble();
     auto ans = QMessageBox::question(this, tr("Delete manual station"),
-        tr("Remove manual entry \"%1\" on %2?").arg(callsign, modem));
+        tr("Remove manual entry \"%1\" on %2, %3 MHz?").arg(callsign, modem)
+            .arg(rowHz / 1e6, 0, 'f', 4));
     if (ans != QMessageBox::Yes) return;
-    // Match callsign+modem — remove all freqs on that pair to avoid stragglers.
-    // Freq value collected from the prefs list to hit removeManual's exact key.
-    for (const auto &m : m_prefs.manualStations()) {
-        if (m.callsign.trimmed().toUpper() == callsign.trimmed().toUpper()
-            && m.modem == modem) {
-            m_prefs.removeManual(m.callsign, m.freq_hz, m.modem);
-            break;
-        }
-    }
+    // Exactly the entry of this row: callsign + modem + ITS frequency.
+    m_prefs.removeManual(callsign, rowHz, modem);
     reloadWithManualMerged();
 }
 
@@ -547,7 +626,8 @@ void ConnectView::onSearchChanged(const QString &text)
         QJsonObject dialObjPeek = s.value("dial").toObject();
         QString freqPeek = dialObjPeek.value("desc").toString();
         if (freqPeek.isEmpty()) {
-            double hz = dialObjPeek.value("hz").toString().toDouble();
+            const QJsonValue hzPeek = dialObjPeek.value("hz");
+            double hz = hzPeek.isString() ? hzPeek.toString().toDouble() : hzPeek.toDouble();
             freqPeek = QString::number(hz / 1e6, 'f', 3) + " MHz";
         }
         QString modemPeek = s.value("modes").toString();
@@ -558,7 +638,10 @@ void ConnectView::onSearchChanged(const QString &text)
 
         // dial is the tuning frequency {hz, khz, desc}
         QJsonObject dialObj = s.value("dial").toObject();
-        double hz = dialObj.value("hz").toString().toDouble();
+        // Pat sends the frequency as a NUMBER, the manual entries as text: both are read
+        // (read as text only, every downloaded station sorted as 0).
+        const QJsonValue hzVal = dialObj.value("hz");
+        double hz = hzVal.isString() ? hzVal.toString().toDouble() : hzVal.toDouble();
         QString freqStr = dialObj.value("desc").toString();
         if (freqStr.isEmpty())
             freqStr = QString::number(hz / 1e6, 'f', 3) + " MHz";
@@ -578,6 +661,7 @@ void ConnectView::onSearchChanged(const QString &text)
         callItem->setData(Qt::UserRole,     s.value("url").toString());   // connect URL
         callItem->setData(Qt::UserRole + 1, s.value("modes").toString());
         callItem->setData(Qt::UserRole + 2, isManual);                    // for right-click menu
+        callItem->setData(Qt::UserRole + 3, hz);                          // this row's own frequency (Hz)
         if (isManual) {
             const QString notes = s.value("__notes").toString();
             callItem->setToolTip(notes.isEmpty()
@@ -651,6 +735,7 @@ void ConnectView::onConnectClicked()
     }
 
     m_connectBtn->setEnabled(false);
+    m_sessionActive = true;
     m_client->connect(connectUrl);
 
     // Open session console — it subscribes to WS events and shows live protocol exchange
@@ -659,6 +744,7 @@ void ConnectView::onConnectClicked()
     console->setConnectUrl(connectUrl);
     QObject::connect(console, &SessionConsole::sessionDone, this,
         [this](bool wasConnected) {
+            m_sessionActive = false;           // the session is over, even with its window still open
             m_connectBtn->setEnabled(!m_offline);
             // Only navigate away (to Inbox) if a connection was actually
             // established. On failed connects, stay on RMS view so the
@@ -677,24 +763,30 @@ void ConnectView::onConnectClicked()
             int q = stripped.indexOf('?');
             if (q >= 0) stripped.truncate(q);
             m_connectBtn->setEnabled(false);
+            m_sessionActive = true;
             m_client->connect(stripped);
             auto *retry = new SessionConsole(m_client, m_touchMode, this->parentWidget());
             retry->setAttribute(Qt::WA_DeleteOnClose);
             retry->setConnectUrl(stripped);  // no freq= now, so no re-loop
             QObject::connect(retry, &SessionConsole::sessionDone, this,
                 [this](bool wasConnected) {
+                    m_sessionActive = false;
                     m_connectBtn->setEnabled(!m_offline);
                     if (wasConnected) emit done();
                 });
             QObject::connect(retry, &QDialog::finished, this, [this](int) {
+                m_sessionActive = false;
                 m_connectBtn->setEnabled(!m_offline);
             });
             retry->show();
         });
     // Belt-and-suspenders: always re-enable the Connect button when the
     // dialog closes (including X-out before sessionDone has fired).
-    QObject::connect(console, &QDialog::finished, this, [this](int) {
-        m_connectBtn->setEnabled(!m_offline);
+    QObject::connect(console, &QDialog::finished, this, [this, console](int) {
+        // (a "Skip QSY & Retry" closes this window and opens the next one,
+        // which has already set the flag again: only the last one clears it)
+        if (!console->property("handedOver").toBool()) m_sessionActive = false;
+        m_connectBtn->setEnabled(!m_offline && !m_sessionActive);
     });
     console->show();
 }

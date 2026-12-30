@@ -13,6 +13,12 @@
 #include <QJsonObject>
 #include <QScrollBar>
 #include <QCloseEvent>
+#include <QPushButton>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QInputDialog>
 
 SessionConsole::SessionConsole(PatClient *client, bool touchMode, QWidget *parent)
     : QDialog(parent)
@@ -120,7 +126,9 @@ SessionConsole::SessionConsole(PatClient *client, bool touchMode, QWidget *paren
     // session-ended after a few seconds of no dialing AND no connection.
     m_endedDebounce = new QTimer(this);
     m_endedDebounce->setSingleShot(true);
-    m_endedDebounce->setInterval(3000);
+    // 8 s: Pat itself waits 3 s after tuning before it reports "dialing" - with
+    // 3 s here a status check in that gap declared the session ended before it began.
+    m_endedDebounce->setInterval(8000);
     QObject::connect(m_endedDebounce, &QTimer::timeout,
                      this, &SessionConsole::onSessionTrulyEnded);
 
@@ -131,6 +139,8 @@ SessionConsole::SessionConsole(PatClient *client, bool touchMode, QWidget *paren
         // it already aborted on its own), then hand the URL back up to
         // ConnectView so it can strip ?freq= and reconnect.
         m_client->disconnect();
+        m_disconnectSent = true;           // sent just above: leaving must not send it again over the new attempt
+        setProperty("handedOver", true);   // the retry window takes over the session
         emit retryWithoutQsy(m_originalUrl);
         reject();  // close this session dialog; ConnectView opens a fresh one
     });
@@ -161,6 +171,93 @@ void SessionConsole::onWsEvent(const QJsonObject &event)
         QJsonObject n = event.value("Notification").toObject();
         appendLog("[!] " + n.value("title").toString() + " — " + n.value("body").toString());
     }
+
+    // Pat ASKS something during the connect (a password, a channel that is
+    // busy, the activation of the account, which messages to download) and
+    // waits one to five minutes for the answer. With no answer the connect
+    // fails. It used to be ignored here: nothing on screen, then a failure.
+    if (event.contains("Prompt"))
+        askPrompt(event.value("Prompt").toObject());
+    if (event.contains("PromptAbort"))
+        appendLog("[?] Pat no longer waits for the answer: "
+                  + event.value("PromptAbort").toObject().value("message").toString());
+}
+
+void SessionConsole::askPrompt(const QJsonObject &prompt)
+{
+    const QString id   = prompt.value("id").toString();
+    const QString kind = prompt.value("kind").toString();
+    const QString text = prompt.value("message").toString();
+    appendLog("[?] Pat asks: " + text);
+    QString value;
+    if (kind == "password") {
+        bool ok = false;
+        value = QInputDialog::getText(this, tr("Pat asks"), text + ":", QLineEdit::Password, QString(), &ok);
+        if (!ok) { appendLog("[?] No password given - Pat will give up on this connect."); return; }
+    } else if (kind == "busy-channel") {
+        QMessageBox box(QMessageBox::Question, tr("Pat asks"),
+                        text + tr("\n\nThe channel is busy. Connect anyway?"), QMessageBox::NoButton, this);
+        QPushButton *go = box.addButton(tr("Connect anyway"), QMessageBox::AcceptRole);
+        box.addButton(tr("Abort"), QMessageBox::RejectRole);
+        box.exec();
+        value = (box.clickedButton() == go) ? "continue" : "abort";
+    } else if (kind == "pre-account-activation") {
+        QMessageBox box(QMessageBox::Warning, tr("Winlink account not confirmed"),
+            tr("Pat could not confirm that your Winlink account is active.\n\n"
+               "If you continue, an over-the-air activation starts and you will receive a "
+               "message with a NEW PASSWORD. That password is the only key to your account: "
+               "if you lose it, it cannot be recovered.\n\n"
+               "It is strongly recommended to create the account with Internet first.\n\nContinue?"),
+            QMessageBox::NoButton, this);
+        QPushButton *go = box.addButton(tr("Continue"), QMessageBox::AcceptRole);
+        QPushButton *no = box.addButton(tr("Abort"), QMessageBox::RejectRole);
+        box.setDefaultButton(no);
+        box.exec();
+        value = (box.clickedButton() == go) ? "confirmed" : "abort";
+    } else if (kind == "account-activation") {
+        QMessageBox box(QMessageBox::Warning, tr("New Winlink password"),
+            tr("You are about to receive a computer-generated password for your new Winlink "
+               "account. Once this message is downloaded, the password in it is the ONLY key "
+               "to your account. If you lose it, it cannot be recovered.\n\n"
+               "Are you ready to receive it and save it safely right now?"),
+            QMessageBox::NoButton, this);
+        QPushButton *yes = box.addButton(tr("Yes, receive it"), QMessageBox::AcceptRole);
+        QPushButton *no  = box.addButton(tr("Not now"), QMessageBox::RejectRole);
+        box.setDefaultButton(no);
+        box.exec();
+        value = (box.clickedButton() == yes) ? "accept" : "defer";
+    } else if (kind == "multi-select") {
+        // Which messages to download: a list with a tick per message.
+        QDialog dlg(this);
+        dlg.setWindowTitle(tr("Pat asks"));
+        auto *lay = new QVBoxLayout(&dlg);
+        lay->addWidget(new QLabel(text + ":"));
+        auto *list = new QListWidget(&dlg);
+        for (const QJsonValue &v : prompt.value("options").toArray()) {
+            const QJsonObject o = v.toObject();
+            auto *it = new QListWidgetItem(o.value("desc").toString().isEmpty()
+                ? o.value("value").toString()
+                : o.value("desc").toString() + "  (" + o.value("value").toString() + ")", list);
+            it->setData(Qt::UserRole, o.value("value").toString());
+            it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+            it->setCheckState(o.value("checked").toBool() ? Qt::Checked : Qt::Unchecked);
+        }
+        lay->addWidget(list, 1);
+        auto *ok = new QPushButton(tr("Download the ticked messages"), &dlg);
+        QObject::connect(ok, &QPushButton::clicked, &dlg, &QDialog::accept);
+        lay->addWidget(ok);
+        dlg.resize(560, 420);
+        dlg.exec();
+        QStringList picked;
+        for (int i = 0; i < list->count(); ++i)
+            if (list->item(i)->checkState() == Qt::Checked) picked << list->item(i)->data(Qt::UserRole).toString();
+        value = picked.join(",");
+    } else {
+        appendLog("[?] This kind of question (" + kind + ") is not known to this version - not answered.");
+        return;
+    }
+    m_client->sendPromptResponse(id, value);
+    appendLog("[?] Answered.");
 }
 
 void SessionConsole::appendLog(const QString &line)
@@ -182,6 +279,7 @@ void SessionConsole::appendLog(const QString &line)
                                           || lower.contains("cannot")
                                           || lower.contains("could not")
                                           || lower.contains("unable")))
+            || lower.contains("unable to qsy")          // Pat's own wording for a CAT failure
             || lower.contains("unable to set frequency")
             || lower.contains("could not set frequency")
             || lower.contains("rigctl: error");
@@ -247,6 +345,12 @@ void SessionConsole::updateStatus(const QJsonObject &status)
     bool dialing   = status.value("dialing").toBool();
     QString remote = status.value("remote_addr").toString();
 
+    // A session that was declared ended and then shows activity again was not
+    // over: it is live again (and its real end will be seen).
+    if ((dialing || connected) && m_sessionEnded) {
+        m_sessionEnded = false;
+        m_disconnectSent = false;
+    }
     if (dialing) {
         // Active retry — cancel any pending "session ended" debounce.
         if (m_endedDebounce) m_endedDebounce->stop();
@@ -322,9 +426,22 @@ void SessionConsole::closeEvent(QCloseEvent *event)
     // Pat keeps processing the disconnect in the background; the mode
     // (pat-http + modem) stays running so the operator can pick another
     // station and try again.
-    if (!m_sessionEnded) {
+    if (!m_sessionEnded && !m_disconnectSent) {
         appendLog("Window closed — sending disconnect to Pat...");
         m_client->disconnect();
+        m_disconnectSent = true;
     }
     QDialog::closeEvent(event);
+}
+
+void SessionConsole::done(int r)
+{
+    // Esc does not go through the close event (Qt 6.3 and later): the window
+    // went away while the radio kept calling, with no Abort left on screen.
+    // Leaving this window - by ANY way - ends the call.
+    if (!m_sessionEnded && !m_disconnectSent) {
+        m_client->disconnect();
+        m_disconnectSent = true;
+    }
+    QDialog::done(r);
 }

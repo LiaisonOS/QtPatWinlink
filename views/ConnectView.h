@@ -67,5 +67,7 @@ private:
 
     QString       m_band;     // empty = all bands
     QString       m_modem;    // empty = all modems
-    bool          m_offline = false; // true while PatClient::error was last event
+    bool          m_offline = false; // true while the station list could not be fetched from Pat
+    bool          m_sessionActive = false; // a connect is dialing or passing traffic: the list tunes nothing, starts nothing
+    void          openManualMenu(int row, const QPoint &globalPos);
 };

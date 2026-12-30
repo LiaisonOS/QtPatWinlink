@@ -178,7 +178,7 @@ void RmsPrefs::addOrUpdateManual(const ManualStation &s)
     save();
 }
 
-void RmsPrefs::removeManual(const QString &callsign, double freq_hz, const QString &modem)
+void RmsPrefs::removeManual(QString callsign, double freq_hz, QString modem)
 {
     for (int i = m_manual.size() - 1; i >= 0; --i) {
         const auto &e = m_manual[i];

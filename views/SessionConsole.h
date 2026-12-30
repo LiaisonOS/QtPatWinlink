@@ -37,6 +37,9 @@ signals:
     // Caller is expected to strip the freq/bw params and reconnect.
     void retryWithoutQsy(const QString &originalUrl);
 
+public slots:
+    void done(int r) override;          // EVERY way out (Esc, X, Close) ends the call - not only the close event
+
 protected:
     void closeEvent(QCloseEvent *event) override;
 
@@ -64,6 +67,8 @@ private:
     bool            m_connected = false;
     bool            m_sessionEnded = false;
     bool            m_qsyFailDetected = false; // one-shot to avoid re-showing
+    bool            m_disconnectSent = false;  // the closing disconnect was sent (once)
+    void            askPrompt(const QJsonObject &prompt);   // a question from Pat during the connect
     QTimer         *m_endedDebounce = nullptr;
     QString         m_lastLine;
     QString         m_originalUrl;       // set via setConnectUrl()

@@ -27,6 +27,8 @@
 #include <QScreen>
 #include <QClipboard>
 #include <QTimer>
+#include <QDir>
+#include <QFileDialog>
 
 static QString btnStyle(const QString &bg, const QString &hover, bool touch,
                         const QString &textColor = "#e0e0e0", bool bold = false)
@@ -57,6 +59,14 @@ MessageDialog::MessageDialog(const QJsonObject &message, const QString &box,
     for (const auto &t : message.value("To").toArray())
         toList += t.toObject().value("Addr").toString() + " ";
     toList = toList.trimmed();
+    QString ccList;
+    for (const auto &t : message.value("Cc").toArray())
+        ccList += t.toObject().value("Addr").toString() + " ";
+    ccList = ccList.trimmed();
+    // The files that came with the message: name and size.
+    QList<QPair<QString, int>> files;
+    for (const auto &f : message.value("Files").toArray())
+        files.append({f.toObject().value("Name").toString(), f.toObject().value("Size").toInt()});
 
     QString body = message.value("Body").toString();
 
@@ -131,6 +141,46 @@ MessageDialog::MessageDialog(const QJsonObject &message, const QString &box,
     header->addWidget(toKey,      1, 0); header->addWidget(toVal,      1, 1);
     header->addWidget(subjectKey, 2, 0); header->addWidget(subjectVal, 2, 1);
     header->addWidget(dateKey,    3, 0); header->addWidget(dateVal,    3, 1);
+    int hrow = 4;
+    if (!ccList.isEmpty()) {
+        auto *ccKey = new QLabel("Cc:"); ccKey->setObjectName("hkey");
+        auto *ccVal = new QLabel(ccList); ccVal->setWordWrap(true);
+        header->addWidget(ccKey, hrow, 0); header->addWidget(ccVal, hrow, 1); ++hrow;
+    }
+    // Attached files: each one is named and can be saved. (They were never
+    // shown at all - a message with a photo looked like plain text.)
+    QLabel *fileStatus = nullptr;
+    if (!files.isEmpty()) {
+        auto *fKey = new QLabel("Files:"); fKey->setObjectName("hkey");
+        auto *fBox = new QWidget(); auto *fLay = new QVBoxLayout(fBox);
+        fLay->setContentsMargins(0, 0, 0, 0); fLay->setSpacing(4);
+        fileStatus = new QLabel(); fileStatus->setWordWrap(true); fileStatus->setVisible(false);
+        for (const auto &f : files) {
+            const QString fname = f.first;
+            auto *b = new QPushButton(QString::fromUtf8("\xF0\x9F\x93\x8E  %1   (%2 KB)  \xE2\x80\x94 save")
+                                          .arg(fname).arg(f.second / 1024.0, 0, 'f', 1));
+            b->setStyleSheet(btnStyle("#333333", "#444444", touchMode));
+            QObject::connect(b, &QPushButton::clicked, this, [this, client, box, mid, fname, fileStatus]() {
+                const QString dir = QDir::homePath() + "/Downloads";
+                QDir().mkpath(dir);
+                const QString dest = QFileDialog::getSaveFileName(this, tr("Save attached file"), dir + "/" + fname);
+                if (dest.isEmpty()) return;
+                fileStatus->setText(tr("Saving %1 ...").arg(fname)); fileStatus->setVisible(true);
+                client->saveAttachment(box, mid, fname, dest);
+            });
+            fLay->addWidget(b, 0, Qt::AlignLeft);
+        }
+        fLay->addWidget(fileStatus);
+        header->addWidget(fKey, hrow, 0, Qt::AlignTop); header->addWidget(fBox, hrow, 1); ++hrow;
+        QObject::connect(client, &PatClient::attachmentSaved, this, [fileStatus](const QString &name, const QString &dest) {
+            fileStatus->setStyleSheet("color:#51cf66;");
+            fileStatus->setText(tr("Saved %1 to %2").arg(name, dest)); fileStatus->setVisible(true);
+        });
+        QObject::connect(client, &PatClient::attachmentFailed, this, [fileStatus](const QString &name, const QString &why) {
+            fileStatus->setStyleSheet("color:#ff8080;font-weight:bold;");
+            fileStatus->setText(tr("%1 could NOT be saved: %2").arg(name, why)); fileStatus->setVisible(true);
+        });
+    }
 
     auto *sep = new QFrame();
     sep->setObjectName("sep");
@@ -197,14 +247,33 @@ MessageDialog::MessageDialog(const QJsonObject &message, const QString &box,
         accept();
     });
 
-    QObject::connect(btnReplyAll, &QPushButton::clicked, this, [this, from, toList, subject, body]() {
-        QString allTo = (from + " " + toList).trimmed();
+    QObject::connect(btnReplyAll, &QPushButton::clicked, this, [this, client, from, toList, ccList, subject, body]() {
+        // Everybody: the sender, the To stations AND the Cc stations - without
+        // this station's own callsign, and each one once.
+        const QString mine = client ? client->myCall() : QString();
+        QStringList all;
+        for (const QString &a : (from + " " + toList + " " + ccList).split(' ', Qt::SkipEmptyParts)) {
+            const QString up = a.trimmed().toUpper();
+            if (!mine.isEmpty() && (up == mine || up.startsWith(mine + "@"))) continue;
+            if (!all.contains(up, Qt::CaseInsensitive)) all << a.trimmed();
+        }
+        QString allTo = all.join(" ");
         QString quoted = "\n\n--- Original Message ---\n" + body;
         emit composeRequested(allTo, "Re: " + subject, quoted);
         accept();
     });
 
-    QObject::connect(btnForward, &QPushButton::clicked, this, [this, subject, body]() {
+    QObject::connect(btnForward, &QPushButton::clicked, this, [this, subject, body, files]() {
+        // The attached files do not travel with a forward: said, not hidden.
+        if (!files.isEmpty()) {
+            QStringList names; for (const auto &f : files) names << f.first;
+            const auto ans = QMessageBox::warning(this, tr("Forward"),
+                tr("This message has %1 attached file(s):\n  %2\n\nThey are NOT copied into the forward. "
+                   "To send them on, save them here first, then attach them in the new message.\n\n"
+                   "Forward the text only?").arg(files.size()).arg(names.join("\n  ")),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (ans != QMessageBox::Yes) return;
+        }
         QString fwdBody = "\n\n--- Forwarded Message ---\n" + body;
         emit composeRequested("", "Fwd: " + subject, fwdBody);
         accept();
@@ -219,19 +288,43 @@ MessageDialog::MessageDialog(const QJsonObject &message, const QString &box,
         auto btn = QMessageBox::question(this, "Delete", "Delete this message?",
                                          QMessageBox::Yes | QMessageBox::No);
         if (btn == QMessageBox::Yes) {
+            // The window closes when Pat HAS deleted it; a refusal is shown here.
+            auto *ctx = new QObject(this);
+            QObject::connect(client, &PatClient::messageDeleted, ctx,
+                [this, ctx, box, mid](const QString &b, const QString &m) {
+                    if (b != box || m != mid) return;
+                    ctx->deleteLater();
+                    emit deleted();
+                    accept();
+                });
+            QObject::connect(client, &PatClient::messageDeleteFailed, ctx,
+                [this, ctx, box, mid](const QString &b, const QString &m, const QString &why) {
+                    if (b != box || m != mid) return;
+                    ctx->deleteLater();
+                    QMessageBox::critical(this, "Not deleted",
+                        "Pat did not delete this message:\n\n" + why);
+                });
             client->deleteMessage(box, mid);
-            emit deleted();
-            accept();
         }
     });
 
-    QObject::connect(btnArchive, &QPushButton::clicked, this, [this, client, box, mid]() {
-        // Pat doesn't have a direct archive API — move by re-posting is complex.
-        // For now emit signal so parent can handle it.
-        Q_UNUSED(client) Q_UNUSED(box) Q_UNUSED(mid)
+    QObject::connect(btnArchive, &QPushButton::clicked, this, [client, box, mid, btnArchive]() {
+        // Really moves the message to the Archive. (The button used to close
+        // the window and move nothing.)
+        btnArchive->setEnabled(false);
+        client->archiveMessage(box, mid);
+    });
+    QObject::connect(client, &PatClient::messageArchived, this, [this, mid](const QString &, const QString &m) {
+        if (m != mid) return;
         emit archived();
+        emit deleted();        // the mailbox this message was in must redraw
         accept();
     });
+    QObject::connect(client, &PatClient::messageArchiveFailed, this, [this, btnArchive](const QString &why) {
+        btnArchive->setEnabled(true);
+        QMessageBox::warning(this, tr("Archive"), tr("The message was NOT archived:\n%1").arg(why));
+    });
+    if (box == "archive") btnArchive->setVisible(false);    // it is already there
 
     if (btnCopy) {
         QObject::connect(btnCopy, &QPushButton::clicked, this, [btnCopy, bodyEdit, body]() {

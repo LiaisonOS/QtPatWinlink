@@ -57,7 +57,7 @@ void PatClient::fetchMessage(const QString &box, const QString &mid)
             return;
         }
         emit messageReady(box, mid, doc.object());
-    });
+    }, [this, box, mid](const QString &d) { emit messageLoadFailed(box, mid, d); });
 }
 
 void PatClient::deleteMessage(const QString &box, const QString &mid)
@@ -65,7 +65,7 @@ void PatClient::deleteMessage(const QString &box, const QString &mid)
     auto *reply = del("/api/mailbox/" + box + "/" + mid);
     handleReply(reply, [this, box, mid](const QByteArray &) {
         emit messageDeleted(box, mid);
-    });
+    }, [this, box, mid](const QString &d) { emit messageDeleteFailed(box, mid, d); });
 }
 
 void PatClient::markRead(const QString &box, const QString &mid)
@@ -103,6 +103,20 @@ void PatClient::postMessage(const QString &to, const QString &subject, const QSt
     // during peer-to-peer ARQ sessions, never over an RMS/CMS session.
     if (p2pOnly) addPart("p2ponly", "true");
 
+    // Every attachment must be readable NOW. A file that cannot be opened
+    // (USB stick pulled out) used to be left out without a word, and the
+    // message was queued and reported as sent without it.
+    for (const QString &path : attachments) {
+        QFile probe(path);
+        if (!probe.open(QIODevice::ReadOnly)) {
+            const QString detail = QString("The attached file \"%1\" cannot be read (%2). "
+                                           "The message was NOT queued.").arg(QFileInfo(path).fileName(), probe.errorString());
+            delete multi;
+            emit messagePostFailed(detail);
+            return;
+        }
+    }
+
     // Attachments — Pat reads file parts with field name "files"
     for (const QString &path : attachments) {
         QFile *file = new QFile(path);
@@ -132,8 +146,59 @@ void PatClient::postMessage(const QString &to, const QString &subject, const QSt
             emit error(detail);
             return;
         }
+        clearFormInstanceCookie();        // the form (if any) has gone out with this message
         emit messagePosted();
     });
+}
+
+void PatClient::archiveMessage(const QString &box, const QString &mid)
+{
+    // Pat moves a message when it is "posted" to the target mailbox with the
+    // header naming where it is now.
+    QNetworkRequest req(QUrl(m_baseUrl + "/api/mailbox/archive"));
+    req.setRawHeader("X-Pat-SourcePath", ("/api/mailbox/" + box + "/" + mid).toUtf8());
+    QNetworkReply *reply = m_nam->post(req, QByteArray());
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, box, mid]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            QString detail = reply->errorString();
+            const QByteArray body = reply->readAll();
+            if (!body.isEmpty()) detail += " - " + QString::fromUtf8(body).trimmed();
+            emit messageArchiveFailed(detail);
+            return;
+        }
+        emit messageArchived(box, mid);
+    });
+}
+
+void PatClient::saveAttachment(const QString &box, const QString &mid,
+                               const QString &name, const QString &destPath)
+{
+    QNetworkReply *reply = m_nam->get(QNetworkRequest(QUrl(
+        m_baseUrl + "/api/mailbox/" + box + "/" + mid + "/" + QString::fromUtf8(QUrl::toPercentEncoding(name)))));
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, name, destPath]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) { emit attachmentFailed(name, reply->errorString()); return; }
+        QFile out(destPath);
+        const QByteArray data = reply->readAll();
+        if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size()) {
+            emit attachmentFailed(name, out.errorString());
+            return;
+        }
+        out.close();
+        emit attachmentSaved(name, destPath);
+    });
+}
+
+void PatClient::sendPromptResponse(const QString &id, const QString &value)
+{
+    if (!m_ws || m_ws->state() != QAbstractSocket::ConnectedState) {
+        emit error("The answer could not be sent to Pat: the live link is down.");
+        return;
+    }
+    QJsonObject resp; resp["id"] = id; resp["value"] = value;
+    QJsonObject msg;  msg["prompt_response"] = resp;
+    m_ws->sendTextMessage(QString::fromUtf8(QJsonDocument(msg).toJson(QJsonDocument::Compact)));
 }
 
 // ── Connect ───────────────────────────────────────────────────────────────────
@@ -148,10 +213,17 @@ void PatClient::fetchRmsList(const QString &band, const QString &mode, bool forc
     if (!params.isEmpty()) path += "?" + params.join("&");
 
     auto *reply = get(path);
-    handleReply(reply, [this](const QByteArray &data) {
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            emit rmsListFailed(reply->errorString());
+            emit error(reply->errorString());
+            return;
+        }
         QJsonParseError err;
-        auto doc = QJsonDocument::fromJson(data, &err);
+        auto doc = QJsonDocument::fromJson(reply->readAll(), &err);
         if (err.error != QJsonParseError::NoError) {
+            emit rmsListFailed("rmslist parse error: " + err.errorString());
             emit error("rmslist parse error: " + err.errorString());
             return;
         }
@@ -226,6 +298,7 @@ void PatClient::fetchConfig()
             emit error("config parse error: " + err.errorString());
             return;
         }
+        m_myCall = doc.object().value("mycall").toString().trimmed().toUpper();
         emit configReady(doc.object());
     });
 }
@@ -297,14 +370,15 @@ void PatClient::fetchPosition()
             return;
         }
         emit positionReady(doc.object());
-    });
+    }, [this](const QString &d) { emit positionFailed(d); });
 }
 
 void PatClient::postPositionReport(const QJsonObject &pos)
 {
     QByteArray body = QJsonDocument(pos).toJson(QJsonDocument::Compact);
     auto *reply = post("/api/posreport", body);
-    handleReply(reply, [](const QByteArray &) {});
+    handleReply(reply, [this](const QByteArray &) { emit positionReportPosted(); },
+                [this](const QString &d) { emit positionReportFailed(d); });
 }
 
 // ── Forms ─────────────────────────────────────────────────────────────────────
@@ -318,6 +392,21 @@ void PatClient::setFormInstanceCookie(const QString &key)
     cookie.setDomain(host);
     cookie.setPath("/");
     m_nam->cookieJar()->setCookiesFromUrl({cookie}, url);
+    m_formKey = key;
+}
+
+void PatClient::clearFormInstanceCookie()
+{
+    if (m_formKey.isEmpty()) return;
+    QUrl url(m_baseUrl);
+    QString host = url.host();
+    if (host.isEmpty()) host = "localhost";
+    Q_UNUSED(host);
+    // Removed as the jar itself holds it (the jar may store the domain in its
+    // own spelling, so the cookie is taken from the jar, not rebuilt here).
+    for (const QNetworkCookie &c : m_nam->cookieJar()->cookiesForUrl(url))
+        if (c.name() == "forminstance") m_nam->cookieJar()->deleteCookie(c);
+    m_formKey.clear();
 }
 
 void PatClient::fetchFormData()
@@ -351,7 +440,7 @@ void PatClient::fetchFormCatalog()
             return;
         }
         emit formCatalogReady(doc.object());
-    });
+    }, [this](const QString &d) { emit formCatalogFailed(d); });
 }
 
 void PatClient::updateFormTemplates()
@@ -359,7 +448,7 @@ void PatClient::updateFormTemplates()
     auto *reply = post("/api/formsUpdate");
     handleReply(reply, [this](const QByteArray &) {
         emit formTemplatesUpdated();
-    });
+    }, [this](const QString &d) { emit formTemplatesUpdateFailed(d); });
 }
 
 // ── WebSocket ─────────────────────────────────────────────────────────────────
@@ -368,7 +457,10 @@ void PatClient::connectWebSocket()
 {
     QString wsUrl = m_baseUrl;
     wsUrl.replace("http://", "ws://").replace("https://", "wss://");
-    m_ws->open(QUrl(wsUrl + "/ws"));
+    // Remembered BEFORE the first try: if Pat is not up yet, the retry (2 s
+    // after each failure) needs it - without it the live log never came.
+    m_wsUrl = wsUrl + "/ws";
+    m_ws->open(QUrl(m_wsUrl));
 }
 
 void PatClient::onWsConnected()
@@ -377,6 +469,7 @@ void PatClient::onWsConnected()
     m_wsUrl.replace("http://", "ws://").replace("https://", "wss://");
     m_wsUrl += "/ws";
     emit wsConnectedNow();
+    if (m_myCall.isEmpty()) fetchConfig();     // this station's callsign, for Reply All
 }
 
 bool PatClient::isWebSocketConnected() const
@@ -440,6 +533,23 @@ void PatClient::handleReply(QNetworkReply *reply, std::function<void(const QByte
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
             emit error(reply->errorString());
+            return;
+        }
+        handler(reply->readAll());
+    });
+}
+
+void PatClient::handleReply(QNetworkReply *reply, std::function<void(const QByteArray &)> handler,
+                            std::function<void(const QString &)> failed)
+{
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, handler, failed]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            // Pat's own words when it answered (an HTTP error carries a text), else the network's.
+            QString detail = QString::fromUtf8(reply->readAll()).trimmed();
+            if (detail.isEmpty() || detail.size() > 300) detail = reply->errorString();
+            failed(detail);
+            emit error(detail);
             return;
         }
         handler(reply->readAll());

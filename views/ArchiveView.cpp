@@ -4,6 +4,7 @@
 // Purpose : Archive view — archived messages
 //
 
+#include <QMessageBox>
 #include "Theme.h"
 #include "ArchiveView.h"
 #include "MessageDialog.h"
@@ -54,11 +55,21 @@ ArchiveView::ArchiveView(PatClient *client, bool touchMode, QWidget *parent)
         auto *item = m_table->item(row, 1);
         if (!item) return;
         QString mid = item->data(Qt::UserRole).toString();
-        auto *conn = new QMetaObject::Connection;
-        *conn = QObject::connect(m_client, &PatClient::messageReady,
-            this, [this, conn](const QString &box, const QString &, const QJsonObject &full) {
-                if (box != "archive") return;
-                QObject::disconnect(*conn); delete conn;
+        // One helper object per opening: it hears the answer OR the failure for
+        // THIS message, then goes away. (The old one-shot stayed armed after a
+        // failed load, and the next message then opened twice.)
+        auto *conn = new QObject(this);
+        QObject::connect(m_client, &PatClient::messageLoadFailed, conn,
+            [this, conn, mid](const QString &box, const QString &gotMid, const QString &why) {
+                if (box != "archive" || gotMid != mid) return;
+                conn->deleteLater();
+                QMessageBox::warning(this, "Message not opened",
+                    "Pat could not give this message:\n\n" + why);
+            });
+        QObject::connect(m_client, &PatClient::messageReady,
+            conn, [this, conn, mid](const QString &box, const QString &gotMid, const QJsonObject &full) {
+                if (box != "archive" || gotMid != mid) return;
+                conn->deleteLater();
                 MessageDialog dlg(full, "archive", m_client, m_touchMode, this);
                 QObject::connect(&dlg, &MessageDialog::composeRequested, this, &ArchiveView::composeRequested);
                 QObject::connect(&dlg, &MessageDialog::deleted, this, &ArchiveView::refresh);

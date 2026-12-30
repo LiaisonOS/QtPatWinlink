@@ -125,7 +125,15 @@ ComposeView::ComposeView(PatClient *client, bool touchMode,
 
     QObject::connect(m_client, &PatClient::configReady, this, &ComposeView::onConfigReady);
     QObject::connect(m_sendBtn,   &QPushButton::clicked, this, &ComposeView::onSend);
-    QObject::connect(m_cancelBtn, &QPushButton::clicked, this, &ComposeView::done);
+    QObject::connect(m_cancelBtn, &QPushButton::clicked, this, [this]() {
+        // A cancelled draft takes ALL of itself away: its files, its P2P-only
+        // tick and its form. (They stayed, and went out with the next message.)
+        m_toField->clear(); m_subjectField->clear(); m_bodyField->clear();
+        m_attachments.clear(); refreshAttachmentList();
+        m_p2pOnly->setChecked(false);
+        m_client->clearFormInstanceCookie();
+        emit done();
+    });
     QObject::connect(m_attachBtn, &QPushButton::clicked, this, &ComposeView::onAttachClicked);
     QObject::connect(m_templateBtn, &QPushButton::clicked, this, &ComposeView::templateRequested);
     QObject::connect(m_attachList, &QListWidget::itemClicked,
@@ -145,6 +153,9 @@ void ComposeView::setSending(bool sending)
 
 void ComposeView::prefill(const QString &to, const QString &subject, const QString &body)
 {
+    // A new draft starts clean: no file and no P2P-only tick left from another one.
+    m_attachments.clear(); refreshAttachmentList();
+    m_p2pOnly->setChecked(false);
     m_toField->setText(to);
     m_subjectField->setText(subject);
     m_bodyField->setPlainText(body);

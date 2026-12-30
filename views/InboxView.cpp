@@ -4,6 +4,7 @@
 // Purpose : Inbox view — lists received messages
 //
 
+#include <QMessageBox>
 #include "Theme.h"
 #include "InboxView.h"
 #include "MessageDialog.h"
@@ -123,12 +124,21 @@ void InboxView::onRowDoubleClicked(int row, int)
     if (!subjectItem) return;
     QString mid = subjectItem->data(Qt::UserRole).toString();
 
-    auto *conn = new QMetaObject::Connection;
-    *conn = QObject::connect(m_client, &PatClient::messageReady,
-        this, [this, conn, mid](const QString &box, const QString &, const QJsonObject &full) {
-            if (box != "in") return;
-            QObject::disconnect(*conn);
-            delete conn;
+    // One helper object per opening: it hears the answer OR the failure for
+    // THIS message, then goes away. (The old one-shot stayed armed after a
+    // failed load, and the next message then opened twice.)
+    auto *conn = new QObject(this);
+    QObject::connect(m_client, &PatClient::messageLoadFailed, conn,
+        [this, conn, mid](const QString &box, const QString &gotMid, const QString &why) {
+            if (box != "in" || gotMid != mid) return;
+            conn->deleteLater();
+            QMessageBox::warning(this, "Message not opened",
+                "Pat could not give this message:\n\n" + why);
+        });
+    QObject::connect(m_client, &PatClient::messageReady,
+        conn, [this, conn, mid](const QString &box, const QString &gotMid, const QJsonObject &full) {
+            if (box != "in" || gotMid != mid) return;
+            conn->deleteLater();
             // Mark the message as read in Pat — user is viewing it now.
             m_client->markRead("in", mid);
             MessageDialog dlg(full, "in", m_client, m_touchMode, this);

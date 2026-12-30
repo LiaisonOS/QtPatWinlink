@@ -7,6 +7,7 @@
 //           operator clicks a row in the Connect view.
 //
 
+#include <QTimer>
 #include "MissionRunner.h"
 #include "PatClient.h"
 #include "MissionBroadcaster.h"
@@ -44,6 +45,7 @@ MissionRunner::MissionRunner(PatClient *pat,
 
 void MissionRunner::start()
 {
+    m_bornAt.start();
     if (m_p.connectUrl.isEmpty()) {
         failMission("connect_url is empty — operator must provide it");
         return;
@@ -206,5 +208,19 @@ void MissionRunner::failMission(const QString &reason)
     m_grace->stop();
     m_bcast->emitState(MissionBroadcaster::State::Failed, reason);
     qWarning().noquote() << "[mission] failed:" << reason;
+    // The listener window is started at the same moment as the mission: when
+    // the mission fails in its first seconds, the window is not listening yet,
+    // never hears "failed", and stays open for good. The final state is
+    // therefore said again for a few seconds before leaving.
+    if (m_bornAt.isValid() && m_bornAt.elapsed() < 8000) {
+        auto *again = new QTimer(this);
+        again->setInterval(1000);
+        connect(again, &QTimer::timeout, this, [this, again, reason]() {
+            m_bcast->emitState(MissionBroadcaster::State::Failed, reason);
+            if (++m_failRepeats >= 6) { again->stop(); emit finished(1); }
+        });
+        again->start();
+        return;
+    }
     emit finished(1);
 }

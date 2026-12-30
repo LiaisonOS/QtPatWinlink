@@ -56,7 +56,7 @@ public:
     // as favorites so a station can be both manual and favorited).
     const QList<ManualStation> &manualStations() const { return m_manual; }
     void addOrUpdateManual(const ManualStation &s);
-    void removeManual(const QString &callsign, double freq_hz, const QString &modem);
+    void removeManual(QString callsign, double freq_hz, QString modem);   // BY VALUE: callers pass fields of the very entry being removed
 
     // Cached RMS list — persisted to a separate file so that even when
     // pat-http is down (mode not running, no internet) the operator can

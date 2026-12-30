@@ -36,6 +36,8 @@ private:
     PatClient   *m_client;
     bool         m_touchMode;
     QString      m_modem;       // canonical (varahf / varafm / ardop / ax25 / pactor)
+    bool         m_saving = false;   // a save is in flight
+    bool         m_wantOn = false;   // what the operator asked for in that save
     QString      m_modemLabel;  // pretty (VARA HF / VARA FM / …)
     QLabel      *m_status;
     QCheckBox   *m_toggle;

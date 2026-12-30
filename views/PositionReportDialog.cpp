@@ -133,6 +133,26 @@ PositionReportDialog::PositionReportDialog(PatClient *client, bool touchMode, QW
     QObject::connect(m_cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
     QObject::connect(m_client, &PatClient::positionReady,
                      this, &PositionReportDialog::onPositionReady);
+    // No fix, or Pat not answering: the button comes back and the reason is said.
+    // (It stayed grey on "Asking GPS..." for good.)
+    QObject::connect(m_client, &PatClient::positionFailed, this, [this](const QString &why) {
+        m_gpsBtn->setEnabled(true);
+        m_gpsBtn->setText("📡 Get from GPS");
+        QMessageBox::warning(this, "No GPS position",
+            "Pat could not give a GPS position:\n\n" + why +
+            "\n\nEnter the coordinates by hand, or try again when the GPS has a fix.");
+    });
+    // "Queued" is said only once Pat has TAKEN the report.
+    QObject::connect(m_client, &PatClient::positionReportPosted, this, [this]() {
+        emit sent();
+        accept();
+    });
+    QObject::connect(m_client, &PatClient::positionReportFailed, this, [this](const QString &why) {
+        m_sendBtn->setEnabled(true);
+        QMessageBox::critical(this, "Position report NOT queued",
+            "Pat did not accept the position report:\n\n" + why +
+            "\n\nNothing was put in the outbox. Your text is still here: try Send again.");
+    });
 
     if (touchMode) {
         QWidget *parentWin = parentWidget() ? parentWidget()->window() : nullptr;
@@ -204,7 +224,6 @@ void PositionReportDialog::onSend()
     pos["Comment"] = m_commentField->toPlainText().trimmed();
     pos["Date"]    = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
 
+    m_sendBtn->setEnabled(false);          // one report per press; back on if Pat refuses
     m_client->postPositionReport(pos);
-    emit sent();
-    accept();
 }
