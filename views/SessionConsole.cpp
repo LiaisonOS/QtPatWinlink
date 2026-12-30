@@ -96,13 +96,23 @@ SessionConsole::SessionConsole(PatClient *client, bool touchMode, QWidget *paren
     m_disconnectBtn->setEnabled(false);
     m_closeBtn->setEnabled(false);
 
+    // A button that cannot be used LOOKS unusable: grey, flat, dim text. (They
+    // kept their colour when disabled: Abort stayed red with nothing to abort,
+    // Close looked ready while the session was still running.)
+    const QString off = "QPushButton:disabled { background: #1e1e1e; color: #5c5c5c; border: 1px dashed #3a3a3a; }";
     if (touchMode) {
-        m_disconnectBtn->setStyleSheet(touchStyle::dangerButton);
-        m_closeBtn->setStyleSheet(touchStyle::neutralButton);
+        m_disconnectBtn->setStyleSheet(touchStyle::dangerButton + off);
+        m_closeBtn->setStyleSheet(touchStyle::neutralButton + off);
     } else {
-        m_disconnectBtn->setStyleSheet("background: #c92a2a; color: white;");
-        m_closeBtn->setStyleSheet("background: #333333; color: white;");
+        m_disconnectBtn->setStyleSheet(
+            "QPushButton { background: #c92a2a; color: white; border: 1px solid #c92a2a; border-radius: 4px; padding: 5px 16px; }"
+            "QPushButton:pressed { background: #a51e1e; }" + off);
+        m_closeBtn->setStyleSheet(
+            "QPushButton { background: #333333; color: white; border: 1px solid #555555; border-radius: 4px; padding: 5px 16px; }"
+            "QPushButton:pressed { background: #444444; }" + off);
     }
+    m_disconnectBtn->setToolTip("Stops the session in progress. Greyed when there is nothing to stop.");
+    m_closeBtn->setToolTip("Closes this window. Greyed while a session is running: stop it first.");
 
     auto *btnRow = new QHBoxLayout();
     btnRow->addWidget(m_retryNoQsyBtn);
