@@ -114,9 +114,23 @@ SessionConsole::SessionConsole(PatClient *client, bool touchMode, QWidget *paren
     m_disconnectBtn->setToolTip("Stops the session in progress. Greyed when there is nothing to stop.");
     m_closeBtn->setToolTip("Closes this window. Greyed while a session is running: stop it first.");
 
+    // Retry: the same station again, without closing this window and going
+    // back to the list. Shown only when an attempt ended WITHOUT connecting.
+    m_retryBtn = new QPushButton("Retry");
+    m_retryBtn->setVisible(false);
+    m_retryBtn->setToolTip("Dial the same station again.");
+    m_retryBtn->setStyleSheet(touchMode
+        ? QString("QPushButton { background: " + patTheme::accent() + "; color: #1a1a1a; border: none; border-radius: 6px;"
+                  " font-size: 15px; font-weight: bold; padding: 0 22px; min-height: 48px; }"
+                  "QPushButton:pressed { background: #cc8400; }")
+        : QString("QPushButton { background: " + patTheme::accent() + "; color: #1a1a1a; border: 1px solid " + patTheme::accent() + ";"
+                  " border-radius: 4px; padding: 5px 18px; font-weight: bold; }"
+                  "QPushButton:pressed { background: #cc8400; }"));
+
     auto *btnRow = new QHBoxLayout();
     btnRow->addWidget(m_retryNoQsyBtn);
     btnRow->addStretch();
+    btnRow->addWidget(m_retryBtn);
     btnRow->addWidget(m_disconnectBtn);
     btnRow->addWidget(m_closeBtn);
 
@@ -153,6 +167,24 @@ SessionConsole::SessionConsole(PatClient *client, bool touchMode, QWidget *paren
         setProperty("handedOver", true);   // the retry window takes over the session
         emit retryWithoutQsy(m_originalUrl);
         reject();  // close this session dialog; ConnectView opens a fresh one
+    });
+    QObject::connect(m_retryBtn, &QPushButton::clicked, this, [this]() {
+        if (m_originalUrl.isEmpty() || !m_sessionEnded) return;
+        m_retryBtn->setVisible(false);
+        m_sessionEnded   = false;
+        m_connected      = false;
+        m_disconnectSent = false;
+        m_failSeen       = false;
+        m_cleanEnd       = false;
+        if (m_endedDebounce) m_endedDebounce->stop();
+        appendLog("--- Retry — " + QDateTime::currentDateTime().toString("hh:mm:ss") + " ---");
+        m_statusLabel->setText("Connecting...");
+        m_statusLabel->setStyleSheet("color: #fcc419; font-size: 11pt; font-weight: bold;");
+        m_closeBtn->setEnabled(false);
+        m_disconnectBtn->setText("Abort");
+        m_disconnectBtn->setEnabled(true);
+        emit retried();                    // the list knows a session is running again
+        m_client->connect(m_originalUrl);
     });
     QObject::connect(m_client, &PatClient::wsEvent,    this, &SessionConsole::onWsEvent);
     QObject::connect(m_client, &PatClient::statusReady, this, [this](const QJsonObject &s) {
@@ -274,6 +306,22 @@ void SessionConsole::appendLog(const QString &line)
 {
     if (line.isEmpty()) return;
 
+    // A session that connected can still FAIL - the link drops in the middle
+    // of the exchange ("Exchange failed: connection lost"). Pat says so in its
+    // log; it is remembered so Retry is offered then too.
+    {
+        const QString low = line.toLower();
+        if (low.contains("exchange failed") || low.contains("connection lost")
+            || low.contains("unable to establish connection") || low.contains("connect failed")
+            || low.contains("connection timed out") || low.contains("disconnected unexpectedly"))
+            m_failSeen = true;
+        // Pat's own word for a session that went to its normal end (after the
+        // FF / FQ of the exchange). This, not the "connected" status, is what
+        // says there is nothing to retry: the status can be missed on a short
+        // session, and Retry then showed after a perfectly good one.
+        if (low.endsWith("disconnected.")) m_cleanEnd = true;
+    }
+
     // QSY-failure detection — if PAT's log stream shows a hamlib/rigctl
     // failure at any point AND we have the original connect URL AND the
     // URL has a ?freq= parameter to strip, expose the "Skip QSY & Retry"
@@ -360,6 +408,7 @@ void SessionConsole::updateStatus(const QJsonObject &status)
     if ((dialing || connected) && m_sessionEnded) {
         m_sessionEnded = false;
         m_disconnectSent = false;
+        if (m_retryBtn) m_retryBtn->setVisible(false);     // live again: nothing to retry
     }
     if (dialing) {
         // Active retry — cancel any pending "session ended" debounce.
@@ -404,6 +453,13 @@ void SessionConsole::onSessionTrulyEnded()
     m_progressBar->hide();
     appendLog("--- Session ended ---");
     m_connected = false;
+    // It never connected, or it connected and the exchange failed (link
+    // lost): offer the same station again, right here.
+    const bool wentWell = m_cleanEnd && !m_failSeen;
+    if (!wentWell && (!wasConnected || m_failSeen) && !m_originalUrl.isEmpty()) {
+        m_retryBtn->setVisible(true);
+        m_retryBtn->setFocus();
+    }
     emit sessionDone(wasConnected);
 }
 

@@ -36,6 +36,9 @@ signals:
     // failure — payload is the ORIGINAL connect URL (still with ?freq=).
     // Caller is expected to strip the freq/bw params and reconnect.
     void retryWithoutQsy(const QString &originalUrl);
+    // The operator pressed Retry after an attempt that did not connect: the
+    // same station is being dialled again, in this same window.
+    void retried();
 
 public slots:
     void done(int r) override;          // EVERY way out (Esc, X, Close) ends the call - not only the close event
@@ -62,6 +65,9 @@ private:
     QPushButton    *m_disconnectBtn;
     QPushButton    *m_closeBtn;
     QPushButton    *m_retryNoQsyBtn;    // hidden until hamlib failure detected
+    QPushButton    *m_retryBtn = nullptr;   // shown when a session ended WITHOUT finishing its exchange
+    bool            m_failSeen = false;     // Pat's log said the dial or the exchange failed
+    bool            m_cleanEnd = false;     // Pat's log said "Disconnected.": the exchange went to its normal end
     QLabel         *m_qsyErrorBanner;   // red bar shown alongside the retry btn
 
     bool            m_connected = false;

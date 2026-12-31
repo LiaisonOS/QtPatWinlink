@@ -7,6 +7,10 @@
 #include <QPair>
 #include <QHash>
 #include "Theme.h"
+#include "RmsMapView.h"
+#include "GridUtil.h"
+#include <QStackedWidget>
+#include <QCursor>
 #include "ConnectView.h"
 #include "LongPressFilter.h"
 #include "../TouchStyle.h"
@@ -52,8 +56,11 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
 
     QStringList bands  = {"All Bands", "160m", "80m", "60m", "40m", "30m",
                           "20m", "17m", "15m", "12m", "10m", "6m", "2m", "70cm"};
+    // (mercury / data2g / vardefm: stations of those modems, listed under their
+    // own names by Pat 1.1.0 and later; with an older Pat these three show nothing)
     QStringList modems = {"All Modems", "varahf", "varafm", "ardop", "pactor",
-                          "Packet 1200", "Packet 9600"};
+                          "Packet 1200", "Packet 9600",
+                          "mercury", "data2g", "vardefm"};
 
     QString filterBtnStyle = QString(
         "QPushButton { background: #1e1e1e; color: #e0e0e0; border: 1px solid #404040;"
@@ -160,6 +167,14 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
     filterRow->addWidget(m_applyBtn);
     filterRow->addWidget(m_refreshBtn);
     filterRow->addWidget(m_manualBtn);
+    // List <-> Map: the same stations, same filters, shown on a map.
+    m_mapBtn = new QPushButton(tr("Map"));
+    m_mapBtn->setCheckable(true);
+    m_mapBtn->setStyleSheet(m_manualBtn->styleSheet()
+        + "QPushButton:checked { background: " + patTheme::accent() + "; color: #1a1a1a; border-color: " + patTheme::accent() + "; }");
+    m_mapBtn->setToolTip(tr("Show the stations of the list on a map (same filters). "
+                            "Click a station to select it; double-click it to connect."));
+    filterRow->addWidget(m_mapBtn);
 
     m_table = new QTableWidget(0, 6, this);
     m_table->setHorizontalHeaderLabels({"Callsign", "Freq (MHz)", "Modem", "Dist (km)", "Quality %", "★"});
@@ -210,8 +225,38 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
     layout->setContentsMargins(16, 12, 16, 12);
     layout->setSpacing(10);
     layout->addLayout(filterRow);
-    layout->addWidget(m_table);
+    m_map = new RmsMapView(this);
+    m_viewStack = new QStackedWidget(this);
+    m_viewStack->addWidget(m_table);
+    m_viewStack->addWidget(m_map);
+    layout->addWidget(m_viewStack, 1);
     layout->addLayout(btnRow);
+
+    QObject::connect(m_mapBtn, &QPushButton::toggled, this, [this](bool on) {
+        m_viewStack->setCurrentWidget(on ? static_cast<QWidget *>(m_map) : static_cast<QWidget *>(m_table));
+        m_mapBtn->setText(on ? tr("List") : tr("Map"));
+        if (on) { rebuildPins(); m_client->fetchConfig(); }      // (our own grid square comes with Pat's settings)
+    });
+    // This station's place on the map: the locator of Pat's own settings.
+    QObject::connect(m_client, &PatClient::configReady, this, [this](const QJsonObject &cfg) {
+        double lat = 0, lon = 0;
+        if (GridUtil::gridToLatLon(cfg.value("locator").toString(), lat, lon)) m_map->setHome(lat, lon);
+    });
+    // A click on a pin selects that station in the list too (it tunes NO radio).
+    QObject::connect(m_map, &RmsMapView::pinClicked, this, [this](const QString &call) {
+        const QList<int> rows = rowsOf(call);
+        if (rows.isEmpty()) return;
+        m_table->setCurrentCell(rows.first(), 0);
+        QStringList ch;
+        for (int r : rows) ch << m_table->item(r, 1)->text() + " " + m_table->item(r, 2)->text();
+        m_statusLabel->setText(QString("%1 — %2").arg(call, ch.mid(0, 4).join("  |  "))
+                               + (ch.size() > 4 ? QString("  … (%1)").arg(ch.size()) : QString()));
+    });
+    QObject::connect(m_map, &RmsMapView::pinDoubleClicked, this, &ConnectView::connectFromMap);
+    QObject::connect(m_table, &QTableWidget::itemSelectionChanged, this, [this]() {
+        auto *cs = m_table->item(m_table->currentRow(), 0);
+        m_map->setSelected(cs ? cs->text() : QString());
+    });
 
     QObject::connect(m_client, &PatClient::rmsListReady, this, &ConnectView::onRmsListReady);
     // Only a failure of the station list itself means "offline". (Any Pat error used
@@ -271,6 +316,7 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
     // transport (e.g. varafm:///CALL?freq=14074).
     QObject::connect(m_table, &QTableWidget::cellClicked, this, [this](int row, int col) {
         if (col == 5) return;                         // star col has its own handler
+        if (m_listOnly) return;                       // no radio here: the list only
         // A session is dialing or passing traffic: a click in the list must
         // NOT move the radio off the frequency in use.
         if (m_sessionActive) {
@@ -316,6 +362,11 @@ ConnectView::ConnectView(PatClient *client, bool touchMode, QWidget *parent)
     QObject::connect(m_table, &QTableWidget::cellDoubleClicked, this,
         [this](int row, int col) {
             if (col == 5) return;   // star column has its own click handler
+            if (m_listOnly) {       // list only: a double-click EDITS a manual station, dials nothing
+                auto *cs = m_table->item(row, 0);
+                if (cs && cs->data(Qt::UserRole + 2).toBool()) editManualStation(row);
+                return;
+            }
             // never a second connect over a session in progress, and none while offline
             if (m_sessionActive || m_offline) return;
             m_table->setCurrentCell(row, 0);
@@ -410,7 +461,8 @@ static bool stationMatches(const QJsonObject &s, const QString &band, const QStr
         else if (modem == QLatin1String("varahf")) {
             if (!modes.startsWith("VARA") || modes.startsWith("VARA FM")) return false;
         }
-        else if (!modes.toLower().contains(modem)) return false;
+        // (spaces ignored on both sides, as Pat 1.1.0 does: "Packet 1200" and "Ion HF" match)
+        else if (!QString(modes).toLower().remove(' ').contains(QString(modem).remove(' '))) return false;
     }
     return true;
 }
@@ -662,6 +714,8 @@ void ConnectView::onSearchChanged(const QString &text)
         callItem->setData(Qt::UserRole + 1, s.value("modes").toString());
         callItem->setData(Qt::UserRole + 2, isManual);                    // for right-click menu
         callItem->setData(Qt::UserRole + 3, hz);                          // this row's own frequency (Hz)
+        callItem->setData(Qt::UserRole + 4, s.value("gridsquare").toString());   // for the map
+        callItem->setData(Qt::UserRole + 5, quality);
         if (isManual) {
             const QString notes = s.value("__notes").toString();
             callItem->setToolTip(notes.isEmpty()
@@ -698,6 +752,7 @@ void ConnectView::onSearchChanged(const QString &text)
 
     m_table->setSortingEnabled(true);
     m_table->sortItems(4, Qt::DescendingOrder);
+    rebuildPins();                                    // the map follows the list
 
     // Restore last selected row if still in the list
     auto last = m_prefs.lastSelected();
@@ -718,8 +773,86 @@ void ConnectView::onSearchChanged(const QString &text)
     }
 }
 
+// ---- the map: the stations of the list, one pin each ------------------------
+QList<int> ConnectView::rowsOf(const QString &call) const
+{
+    QList<int> rows;
+    for (int r = 0; r < m_table->rowCount(); ++r)
+        if (m_table->item(r, 0) && m_table->item(r, 0)->text() == call) rows << r;
+    return rows;
+}
+
+void ConnectView::rebuildPins()
+{
+    if (!m_map) return;
+    QVector<RmsMapView::Pin> pins;
+    QHash<QString, int> at;                           // callsign -> index in pins
+    for (int r = 0; r < m_table->rowCount(); ++r) {
+        auto *cs = m_table->item(r, 0);
+        if (!cs) continue;
+        double lat = 0, lon = 0;
+        if (!GridUtil::gridToLatLon(cs->data(Qt::UserRole + 4).toString(), lat, lon)) continue;   // manual stations have no grid
+        const int q = cs->data(Qt::UserRole + 5).toInt();
+        const bool fav = m_table->item(r, 5) && m_table->item(r, 5)->text().contains(QChar(0x2605));
+        const auto it = at.constFind(cs->text());
+        if (it == at.constEnd()) {
+            RmsMapView::Pin p; p.call = cs->text(); p.lat = lat; p.lon = lon; p.quality = q; p.favourite = fav;
+            at.insert(p.call, pins.size()); pins.append(p);
+        } else {
+            RmsMapView::Pin &p = pins[*it];
+            ++p.channels; p.quality = qMax(p.quality, q); p.favourite = p.favourite || fav;
+        }
+    }
+    m_map->setPins(pins);
+    auto *cur = m_table->item(m_table->currentRow(), 0);
+    m_map->setSelected(cur ? cur->text() : QString());
+}
+
+// Double-click on a pin: connect to that station - in a Winlink mode only.
+// A station with several channels in the list asks which one.
+void ConnectView::connectFromMap(const QString &call)
+{
+    const QList<int> rows = rowsOf(call);
+    if (rows.isEmpty()) return;
+    if (m_listOnly) {
+        m_statusLabel->setText(tr("%1 — station list only: start a Winlink mode from the Dashboard to connect.").arg(call));
+        return;
+    }
+    if (m_sessionActive) { m_statusLabel->setText(tr("A session is in progress.")); return; }
+    if (m_offline)       { m_statusLabel->setText(tr("Pat is not reachable: no connect now.")); return; }
+    int row = rows.first();
+    if (rows.size() > 1) {
+        QMenu menu(this);
+        menu.setStyleSheet(QStringLiteral(
+            "QMenu { background: #2d2d2d; color: #e0e0e0; border: 1px solid #888; }"
+            "QMenu::item { padding: 10px 26px; }"
+            "QMenu::item:selected { background: #ffa500; color: #1a1a1a; }"));
+        QAction *head = menu.addAction(tr("Connect to %1 on:").arg(call));
+        head->setEnabled(false);
+        for (int r : rows) {
+            const QString q = m_table->item(r, 4) ? m_table->item(r, 4)->text() : QString();
+            QAction *a = menu.addAction(QString("%1    %2%3").arg(m_table->item(r, 1)->text(), m_table->item(r, 2)->text(),
+                                                                q.isEmpty() ? QString() : "    " + q));
+            a->setData(r);
+        }
+        QAction *sel = menu.exec(QCursor::pos());
+        if (!sel || !sel->data().isValid()) return;
+        row = sel->data().toInt();
+    }
+    m_table->setCurrentCell(row, 0);
+    onConnectClicked();
+}
+
+void ConnectView::setListOnly(bool on)
+{
+    m_listOnly = on;
+    m_connectBtn->setVisible(!on);
+    if (on) m_statusLabel->setToolTip(tr("Station list only: start a Winlink mode from the Dashboard to connect."));
+}
+
 void ConnectView::onConnectClicked()
 {
+    if (m_listOnly) return;
     int row = m_table->currentRow();
     if (row < 0) {
         m_statusLabel->setText("Select a station first.");
@@ -742,6 +875,10 @@ void ConnectView::onConnectClicked()
     auto *console = new SessionConsole(m_client, m_touchMode, this->parentWidget());
     console->setAttribute(Qt::WA_DeleteOnClose);
     console->setConnectUrl(connectUrl);
+    QObject::connect(console, &SessionConsole::retried, this, [this]() {
+        m_sessionActive = true;            // Retry pressed in the session window
+        m_connectBtn->setEnabled(false);
+    });
     QObject::connect(console, &SessionConsole::sessionDone, this,
         [this](bool wasConnected) {
             m_sessionActive = false;           // the session is over, even with its window still open
@@ -768,6 +905,10 @@ void ConnectView::onConnectClicked()
             auto *retry = new SessionConsole(m_client, m_touchMode, this->parentWidget());
             retry->setAttribute(Qt::WA_DeleteOnClose);
             retry->setConnectUrl(stripped);  // no freq= now, so no re-loop
+            QObject::connect(retry, &SessionConsole::retried, this, [this]() {
+                m_sessionActive = true;
+                m_connectBtn->setEnabled(false);
+            });
             QObject::connect(retry, &SessionConsole::sessionDone, this,
                 [this](bool wasConnected) {
                     m_sessionActive = false;

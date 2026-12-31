@@ -32,7 +32,8 @@ SOURCES += \
     views/PositionReportDialog.cpp \
     views/ManualRmsDialog.cpp \
     views/P2PListenDialog.cpp \
-    views/PeerConnectDialog.cpp
+    views/PeerConnectDialog.cpp \
+    views/RmsMapView.cpp
 
 HEADERS += Theme.h \
  \
@@ -57,4 +58,5 @@ HEADERS += Theme.h \
     views/PositionReportDialog.h \
     views/ManualRmsDialog.h \
     views/P2PListenDialog.h \
-    views/PeerConnectDialog.h
+    views/PeerConnectDialog.h \
+    views/RmsMapView.h

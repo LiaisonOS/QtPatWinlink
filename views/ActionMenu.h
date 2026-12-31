@@ -13,7 +13,9 @@ class ActionMenu : public QMenu
     Q_OBJECT
 
 public:
-    explicit ActionMenu(bool touchMode, QWidget *parent = nullptr);
+    // listOnly: the app runs outside a mode (Mail Viewer) - no modem, so the
+    // station list can be seen and managed but nothing can be dialled.
+    explicit ActionMenu(bool touchMode, QWidget *parent = nullptr, bool listOnly = false);
 
 signals:
     void composeRequested();

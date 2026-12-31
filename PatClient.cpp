@@ -102,6 +102,10 @@ void PatClient::postMessage(const QString &to, const QString &subject, const QSt
     // header when non-empty. Message with that header is delivered only
     // during peer-to-peer ARQ sessions, never over an RMS/CMS session.
     if (p2pOnly) addPart("p2ponly", "true");
+    // The form that goes with this message (if one was filled): Pat 1.1.0
+    // finds it by this field; Pat 1.0.0 finds it by the cookie and ignores
+    // the field. Both are given, so one app works with both.
+    if (!m_formKey.isEmpty()) addPart("forminstance", m_formKey);
 
     // Every attachment must be readable NOW. A file that cannot be opened
     // (USB stick pulled out) used to be left out without a word, and the
@@ -241,7 +245,12 @@ void PatClient::connect(const QString &connectUrl)
     // Headless missions key completion off connectFinished rather than sniffing
     // the log for QRT/QSX, which a real WL2K mail session never emits.
     QString path = "/api/connect?url=" + QUrl::toPercentEncoding(connectUrl);
-    QNetworkReply *reply = get(path);
+    // Sent as a POST: Pat 1.1.0 accepts connect ONLY as a POST (a GET is
+    // refused), and Pat 1.0.0 takes either. The address stays in the URL,
+    // where both versions read it.
+    QNetworkRequest creq(QUrl(m_baseUrl + path));
+    creq.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    QNetworkReply *reply = m_nam->post(creq, QByteArray());
     QObject::connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         reply->deleteLater();
         const bool netErr = (reply->error() != QNetworkReply::NoError);
@@ -411,7 +420,11 @@ void PatClient::clearFormInstanceCookie()
 
 void PatClient::fetchFormData()
 {
-    auto *reply = get("/api/form");
+    // The key of the form is given in the address (Pat 1.1.0 reads it there
+    // and no longer looks at the cookie; Pat 1.0.0 uses the cookie, still set).
+    auto *reply = get(m_formKey.isEmpty()
+                          ? QStringLiteral("/api/form")
+                          : "/api/form?forminstance=" + QString::fromUtf8(QUrl::toPercentEncoding(m_formKey)));
     handleReply(reply, [this](const QByteArray &data) {
         QJsonParseError err;
         auto doc = QJsonDocument::fromJson(data, &err);

@@ -44,6 +44,10 @@ private:
     void buildUI();
     void setActiveTab(QPushButton *btn);
     void setStatusIdle(const QString &text, const QString &color = "#888888");
+public:
+    // The station list opens on this modem name instead of the transport's.
+    void setListModem(const QString &name);
+private:
     void setStatusActivity(const QString &text);
     void handoffToBrowser();
     bool notifySupervisorIgnoreExit();

@@ -62,6 +62,12 @@ int main(int argc, char *argv[])
     parser.addOption(patUrlOpt);
     parser.addOption(bandOpt);
     parser.addOption(modemOpt);
+    // What the station list shows first, when it is not the transport itself:
+    // Mercury and Data2G stations are DIALLED through the VARA HF transport
+    // (--modem varahf) but are listed by Pat 1.1.0 under their own names.
+    QCommandLineOption listModemOpt("list-modem",
+        "Station list filter when it differs from --modem (e.g. mercury, data2g)", "name", "");
+    parser.addOption(listModemOpt);
     parser.addOption(mailViewerOpt);
     parser.addOption(autoMissionOpt);
     parser.addOption(connectUrlOpt);
@@ -171,6 +177,7 @@ int main(int argc, char *argv[])
 
     // ── Interactive path (existing behaviour) ────────────────────────────────
     MainWindow w(patUrl, touchMode, band, modem);
+    if (!parser.value(listModemOpt).isEmpty()) w.setListModem(parser.value(listModemOpt));
     if (touchMode) w.showMaximized();
     else           w.show();
 

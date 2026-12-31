@@ -48,7 +48,7 @@ MainWindow::MainWindow(const QString &patUrl, bool touchMode,
     m_archive = new ArchiveView(m_client, m_touchMode, this);
     m_compose = new ComposeView(m_client, m_touchMode, m_modem, this);
     m_connect = new ConnectView(m_client, m_touchMode, this);
-    m_actionMenu = new ActionMenu(m_touchMode, this);
+    m_actionMenu = new ActionMenu(m_touchMode, this, m_mailViewer);
 
     buildUI();
 
@@ -65,8 +65,10 @@ MainWindow::MainWindow(const QString &patUrl, bool touchMode,
     // /modem chain running (we're alongside a presence mode like JS8/VarAC),
     // so dialing would just fail. Operator uses this window strictly for
     // reading / composing / archiving.
-    if (!m_mailViewer)
-        QObject::connect(m_actionMenu, &ActionMenu::connectRequested, this, &MainWindow::showConnect);
+    // Outside a mode (Mail Viewer) the same entry reads "RMS List": the station
+    // list is shown to be looked at and managed - filters, fresh download,
+    // favourites, manual stations - with NO connect and no radio command.
+    QObject::connect(m_actionMenu, &ActionMenu::connectRequested, this, &MainWindow::showConnect);
     QObject::connect(m_actionMenu, &ActionMenu::closeRequested,   this, &QWidget::close);
     QObject::connect(m_actionMenu, &ActionMenu::openInBrowserRequested,
                      this, &MainWindow::handoffToBrowser);
@@ -175,6 +177,7 @@ MainWindow::MainWindow(const QString &patUrl, bool touchMode,
 
     if (!band.isEmpty() || !modem.isEmpty())
         m_connect->setDefaultFilters(band, modem);
+    if (m_mailViewer) m_connect->setListOnly(true);
 
     m_client->connectWebSocket();
 
@@ -503,4 +506,9 @@ bool MainWindow::launchBrowser(const QString &url)
         if (QProcess::startDetached(b, {url})) return true;
     }
     return false;
+}
+
+void MainWindow::setListModem(const QString &name)
+{
+    if (m_connect && !name.isEmpty()) m_connect->setDefaultFilters(m_band, name.toLower());
 }

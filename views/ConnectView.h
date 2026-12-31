@@ -23,6 +23,8 @@ public:
     explicit ConnectView(PatClient *client, bool touchMode, QWidget *parent = nullptr);
     void refresh();
     void setDefaultFilters(const QString &band, const QString &modem);
+    // Look at and manage the list only: no Connect, no tuning of a radio.
+    void setListOnly(bool on);
 
 signals:
     void done();
@@ -59,6 +61,12 @@ private:
     QLineEdit    *m_searchFilter;
     QPushButton  *m_applyBtn;
     QPushButton  *m_refreshBtn;
+    QPushButton  *m_mapBtn = nullptr;       // List <-> Map
+    class QStackedWidget *m_viewStack = nullptr;
+    class RmsMapView     *m_map = nullptr;  // the stations of the list, on a map
+    void rebuildPins();                     // the map shows exactly what the list shows
+    QList<int> rowsOf(const QString &call) const;
+    void connectFromMap(const QString &call);
     QPushButton  *m_manualBtn;
     QTableWidget *m_table;
     QPushButton  *m_connectBtn;
@@ -68,6 +76,7 @@ private:
     QString       m_band;     // empty = all bands
     QString       m_modem;    // empty = all modems
     bool          m_offline = false; // true while the station list could not be fetched from Pat
+    bool          m_listOnly = false;      // outside a mode: the list is managed, nothing is dialled or tuned
     bool          m_sessionActive = false; // a connect is dialing or passing traffic: the list tunes nothing, starts nothing
     void          openManualMenu(int row, const QPoint &globalPos);
 };

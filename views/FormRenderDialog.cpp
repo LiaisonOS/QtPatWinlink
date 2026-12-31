@@ -159,6 +159,9 @@ FormRenderDialog::FormRenderDialog(PatClient *client, const QString &templatePat
     QUrl formUrl(m_client->baseUrl() + "/api/forms");
     QUrlQuery q;
     q.addQueryItem("template", templatePath);
+    // Pat 1.1.0 identifies the form by this key in the address (it serves the
+    // form isolated from its cookies); Pat 1.0.0 ignores it and uses the cookie.
+    q.addQueryItem("forminstance", m_formKey);
     formUrl.setQuery(q);
     m_view->load(formUrl);
 
